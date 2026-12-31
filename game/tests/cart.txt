@@ -1,0 +1,13 @@
+# The built cartridge: plug it in, start at its cold start address, go from the title into the game.
+# Run from the repository root after game/build.sh:  game/test.sh game/tests/cart.txt
+machine_load {"path":"release/kernalcity.crt","run":false}
+cpu_set {"pc":"$8009"}
+run {"frames":60}
+screenshot {}
+joystick {"port":2,"fire":true}
+run {"frames":5}
+joystick {"port":2,"fire":false}
+run {"frames":100}
+screenshot {}
+# health (hp, $5b): 64 when the game runs
+mem_read {"address":"$5b","length":1}

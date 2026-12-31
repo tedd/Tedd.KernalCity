@@ -1,9 +1,10 @@
-; Kernal City as a 16K cartridge: the program is copied from the ROM to RAM and started.
-; Build: mkcart.py writes cartdata.inc from ../release/kernalcity.prg.
+; Kernal City as a 16K cartridge: the packed program is unpacked from the ROM to RAM at $0810 and started.
+; Build: mkcart.py writes cartdata.inc (the packed program and cart_end) from ../release/kernalcity.prg.
 
         .target c64
 src     = $fb
 dst     = $fd
+mp      = $f9
 
 * = $8000
         .word cold                          ; cold start vector
@@ -21,74 +22,70 @@ cold:   sei
         lda #0
         sta $d011
         sta $d020
-        lda #<cartcode
+        lda #<cartdata
         sta src
-        lda #>cartcode
+        lda #>cartdata
         sta src+1
         lda #<$0810
         sta dst
         lda #>$0810
         sta dst+1
-        ldx #>(cartcode_len+255)
-        jsr copy
-        lda #<cartdata
-        sta src
-        lda #>cartdata
-        sta src+1
-        lda #<$4000
-        sta dst
-        lda #>$4000
-        sta dst+1
-        ldx #>(cartdata_len+255)
-        jsr copy
-        ; the zero bytes that mkcart.py removed from the end of the two ranges (variables of the program)
-        lda #<($0810+cartcode_len)
-        sta dst
-        lda #>($0810+cartcode_len)
-        sta dst+1
-        lda #<cartcode_zero
-        sta src
-        lda #>cartcode_zero
-        sta src+1
-        jsr zero
-        lda #<($4000+cartdata_len)
-        sta dst
-        lda #>($4000+cartdata_len)
-        sta dst+1
-        lda #<cartdata_zero
-        sta src
-        lda #>cartdata_zero
-        sta src+1
-        jsr zero
-        jmp $0810
-
-; Writes zero to (src) bytes from (dst). src is the 16-bit count here.
-zero:   ldy #0
-z1:     lda src
-        ora src+1
-        beq z2
-        tya
+; The format is described in mkcart.py.
+unpack: ldy #0
+        lda (src),y                         ; the token
+        tax
+        inc src
+        bne +
+        inc src+1
++:      txa
+        bmi match
+        inx                                 ; X + 1 literal bytes
+lit:    lda (src),y
         sta (dst),y
-        inc dst
+        inc src
+        bne +
+        inc src+1
++:      inc dst
         bne +
         inc dst+1
-+:      lda src
-        bne +
-        dec src+1
-+:      dec src
-        jmp z1
-z2:     rts
-
-; Copies X pages from (src) to (dst).
-copy:   ldy #0
--:      lda (src),y
++:      dex
+        bne lit
+        beq next
+match:  and #$7f
+        clc
+        adc #3
+        tax                                 ; length 3..130
+        sec
+        lda dst
+        sbc (src),y
+        sta mp
+        iny
+        lda dst+1
+        sbc (src),y
+        sta mp+1
+        clc
+        lda src
+        adc #2
+        sta src
+        bcc +
+        inc src+1
++:      ldy #0
+mcopy:  lda (mp),y
         sta (dst),y
         iny
-        bne -
-        inc src+1
-        inc dst+1
         dex
-        bne -
-        rts
+        bne mcopy
+        tya
+        clc
+        adc dst
+        sta dst
+        bcc next
+        inc dst+1
+next:   lda dst
+        cmp #<cart_end
+        lda dst+1
+        sbc #>cart_end
+        bcc unpack
+        jmp $0810
 
         .include "cartdata.inc"
