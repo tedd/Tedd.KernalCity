@@ -1,0 +1,120 @@
+@implements IDisposable
+
+<div id="stage" tabindex="0" class="@(_error is null ? "" : "failed")">
+    <canvas id="screen" width="384" height="272"></canvas>
+
+    @if (_error is not null)
+    {
+        <div class="error">@_error</div>
+    }
+
+    <button id="fs" type="button" title="Full screen (F)" aria-label="Full screen">&#x26F6;</button>
+
+    <div class="hint">
+        <b>Arrows</b> or <b>WASD</b>: turn and move &nbsp;&middot;&nbsp; <b>Shift</b>, <b>X</b> or <b>Enter</b>: fire
+        &nbsp;&middot;&nbsp; <b>Space</b>: get into / out of a car &nbsp;&middot;&nbsp; <b>F</b>: full screen
+    </div>
+
+    @* Touch controls (shown on touch devices only, see app.css). *@
+    <div class="pad pad-left">
+        @Pad("up", "&#9650;", JoystickInput.Up)
+        @Pad("left", "&#9664;", JoystickInput.Left)
+        @Pad("right", "&#9654;", JoystickInput.Right)
+        @Pad("down", "&#9660;", JoystickInput.Down)
+    </div>
+    <div class="pad pad-right">
+        <div class="btn car" @onpointerdown="() => Car(true)" @onpointerup="() => Car(false)"
+             @onpointerleave="() => Car(false)" @onpointercancel="() => Car(false)">CAR</div>
+        @Pad("fire", "FIRE", JoystickInput.Fire)
+    </div>
+</div>
+
+@code {
+    private const string StageId = "stage";
+    private EmulatorSession? _session;
+    private BrowserAudioSink? _audio;
+    private readonly BrowserInput _input = new();
+    private string? _error;
+
+    [Inject] private NavigationManager Navigation { get; set; } = default!;
+
+    private RenderFragment Pad(string css, string label, JoystickInput input) => __builder =>
+    {
+        <div class="btn @css" @onpointerdown="() => Joy(input, true)" @onpointerup="() => Joy(input, false)"
+             @onpointerleave="() => Joy(input, false)" @onpointercancel="() => Joy(input, false)">@((MarkupString)label)</div>
+    };
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            await C64Js.ImportAsync(new Uri(new Uri(Navigation.BaseUri), "js/c64.js").ToString());
+            int sampleRate = 44100;
+            try
+            {
+                sampleRate = await C64Js.AudioStart();
+            }
+            catch (Exception)
+            {
+                // No sound in this browser: the game runs without it.
+            }
+
+            var session = new EmulatorSession(GameRoms.Create(), sampleRate, attachDrive: false, bindings: GameKeys.Create());
+            var video = new BrowserVideoSink("screen");
+            session.Video = video;
+            _audio = new BrowserAudioSink(sampleRate) { Muted = true };
+            session.Audio = _audio;
+            session.AttachCartridge(ReadCartridge(), "KERNAL CITY");
+            _session = session;
+
+            _input.Session = session;
+            _input.Attach(StageId);
+            C64Js.AttachGestures(StageId, "fs");
+            C64Js.FocusElement(StageId);
+
+            BrowserLoop.Attach(session, video);
+            BrowserLoop.StatusTick += OnStatus;
+            await BrowserLoop.StartAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = "The game did not start: " + ex.Message;
+            StateHasChanged();
+        }
+    }
+
+    private static byte[] ReadCartridge()
+    {
+        using var stream = typeof(App).Assembly.GetManifestResourceStream("kernalcity.crt")
+            ?? throw new InvalidOperationException("The cartridge image is not in the application.");
+        using var memory = new MemoryStream();
+        stream.CopyTo(memory);
+        return memory.ToArray();
+    }
+
+    // About two times each second: sound goes to the browser only while its audio context runs (a suspended
+    // context would collect the samples and play them late).
+    private void OnStatus()
+    {
+        if (_audio is not null)
+            _audio.Muted = C64Js.AudioState() != "running";
+        if (BrowserLoop.Error is { } error && _error is null)
+        {
+            _error = "The emulator stopped: " + error.Message;
+            InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void Joy(JoystickInput input, bool pressed) => _session?.SetJoystick(2, input, pressed);
+
+    private void Car(bool pressed) => _session?.SetKey(Tedd.Commodore.Emulator.C64.C64Key.Space, pressed);
+
+    public void Dispose()
+    {
+        BrowserLoop.StatusTick -= OnStatus;
+        BrowserLoop.Stop();
+        BrowserLoop.Detach();
+        _input.Detach();
+    }
+}

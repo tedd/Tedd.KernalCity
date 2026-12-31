@@ -1,0 +1,13 @@
+# Where the processor time goes: 150 video frames while the player walks forward.
+# Run from the repository root:  game/test.sh game/tests/profile.txt
+assemble {"path":"game/kernalcity.asm","listing":false}
+cpu_set {"pc":"$0810"}
+run {"frames":30}
+joystick {"port":2,"fire":true}
+run {"frames":5}
+joystick {"port":2,"fire":false,"up":true}
+run {"frames":20}
+profile {"action":"start"}
+run {"frames":150}
+profile {"action":"report","by":"routine","top":26}
+mem_read {"address":"$97","length":1}

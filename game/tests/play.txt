@@ -1,0 +1,66 @@
+# Function test: shooting, the car, the last case (win), death and restart.
+# Expected values are in the comments. Run from the repository root:  game/test.sh game/tests/play.txt
+# Zero-page names (hp = $5b, cashb = $a1, incar = $59, cases = $5d, state = $a0, fps = $97) are constants of the
+# source. Only labels are symbols of the tools, thus the scripts use the numbers.
+assemble {"path":"game/kernalcity.asm","listing":false}
+cpu_set {"pc":"$0810"}
+run {"frames":30}
+joystick {"port":2,"fire":true}
+run {"frames":5}
+joystick {"port":2,"fire":false}
+run {"frames":60}
+state {"action":"save","name":"start"}
+# --- shooting: a gang member (entity 6) 3 cells in front of the player. Expected: cash (cashb) not zero.
+mem_write {"address":"exh+6","hex":"05"}
+mem_write {"address":"eyh+6","hex":"03"}
+mem_write {"address":"exl+6","hex":"80"}
+mem_write {"address":"eyl+6","hex":"80"}
+# the player into row 3 (pyc = $15), thus the enemy is straight ahead (the view at the start is east)
+mem_write {"address":"$15","hex":"03"}
+run {"frames":20}
+joystick {"port":2,"fire":true}
+run {"frames":80}
+joystick {"port":2,"fire":false}
+mem_read {"address":"$a1","length":3}
+screenshot {}
+# --- the car: walk to it, SPACE, drive. Expected: incar = 01, spd not zero.
+state {"action":"load","name":"start"}
+joystick {"port":2,"up":true}
+run {"frames":45}
+joystick {"port":2,"up":false}
+key {"key":"space","action":"press"}
+run {"frames":10}
+key {"key":"space","action":"release"}
+joystick {"port":2,"up":true}
+run {"frames":120}
+joystick {"port":2,"up":false}
+mem_read {"address":"$59","length":2}
+screenshot {}
+# --- win: one case left (entity 16), put adjacent to the player. Expected: state = 02.
+state {"action":"load","name":"start"}
+mem_write {"address":"exh+16","hex":"03"}
+mem_write {"address":"eyh+16","hex":"02"}
+mem_write {"address":"$5d","hex":"01"}
+joystick {"port":2,"up":true}
+run {"frames":40}
+joystick {"port":2,"up":false}
+mem_read {"address":"$a0","length":1}
+screenshot {}
+# --- death and restart: health 1 and a gang member in view. Expected: hp = 00, then 64 after the restart.
+state {"action":"load","name":"start"}
+mem_write {"address":"$5b","hex":"01"}
+mem_write {"address":"exh+6","hex":"05"}
+mem_write {"address":"eyh+6","hex":"03"}
+run {"frames":500}
+mem_read {"address":"$5b","length":1}
+screenshot {}
+joystick {"port":2,"fire":true}
+run {"frames":8}
+joystick {"port":2,"fire":false}
+run {"frames":20}
+joystick {"port":2,"fire":true}
+run {"frames":8}
+joystick {"port":2,"fire":false}
+run {"frames":50}
+mem_read {"address":"$5b","length":1}
+screenshot {}

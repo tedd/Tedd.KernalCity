@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="description" content="Kernal City - a first-person city game for the Commodore 64, playable in the browser." />
+    <meta name="theme-color" content="#000000" />
+    <title>Kernal City</title>
+    <!-- The GitHub Pages workflow changes this href to "/<repository>/" after the publish. -->
+    <base href="/" />
+    <link rel="preload" id="webassembly" />
+    <link rel="stylesheet" href="css/app.css" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <script type="importmap"></script>
+</head>
+
+<body>
+    <div id="app">
+        <div class="boot">
+            <p class="boot-title">KERNAL CITY</p>
+            <p>LOADING<span class="blink">&#9608;</span></p>
+        </div>
+    </div>
+
+    <noscript>
+        <p>Kernal City is a game for the Commodore 64. This page runs it in an emulator and needs JavaScript and WebAssembly.</p>
+    </noscript>
+
+    <div id="blazor-error-ui">
+        An error occurred.
+        <a href="." class="reload">Reload</a>
+    </div>
+    <script src="_framework/blazor.webassembly#[.{fingerprint}].js"></script>
+</body>
+
+</html>

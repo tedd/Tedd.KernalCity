@@ -1,0 +1,55 @@
+# Compiles the web page of Kernal City (Blazor WebAssembly, compiled ahead of time) and puts it on GitHub Pages.
+# Repository setting: Settings > Pages > Source must be "GitHub Actions".
+# The game media in release/ are built on a development computer (game/build.sh) and committed.
+
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  DOTNET_VERSION: 11.0.x
+
+jobs:
+  web:
+    name: WebAssembly to GitHub Pages
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+          dotnet-quality: preview
+      - name: Install wasm-tools workload
+        run: dotnet workload install wasm-tools --skip-manifest-update || dotnet workload install wasm-tools
+      - name: Publish
+        run: dotnet publish web/KernalCity.Web/KernalCity.Web.csproj -c Release -o publish/web
+      - name: Prepare for GitHub Pages
+        run: |
+          WWW=publish/web/wwwroot
+          # The site is at https://<user>.github.io/<repository>/, thus the base href is the repository path.
+          REPO="${GITHUB_REPOSITORY#*/}"
+          sed -i "s|<base href=\"/\" */>|<base href=\"/$REPO/\" />|" "$WWW/index.html"
+          cp "$WWW/index.html" "$WWW/404.html"
+          touch "$WWW/.nojekyll"
+          ls -la "$WWW"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: publish/web/wwwroot
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
