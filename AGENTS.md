@@ -220,7 +220,11 @@ The emulator comes from the NuGet packages `Tedd.Commodore.Emulator` and `Tedd.C
 Browser rules that cannot be changed: full screen and sound start only after a user gesture. Thus the game runs
 at once in the full window, and the first key, click or touch makes it full screen and starts the sound.
 
-Local test, the same way the workflow publishes (the page is at a sub-path on GitHub Pages):
+The public address is https://kernal.no/ (custom domain of GitHub Pages, set in the repository settings). The
+workflow reads the path of the site from GitHub and writes it into `<base href>`, thus the page works at the
+domain root and at a sub-path.
+
+Local test at a sub-path (this finds addresses that are wrongly absolute):
 
 ```
 dotnet publish web/KernalCity.Web -c Release -o publish/web

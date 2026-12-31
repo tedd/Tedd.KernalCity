@@ -3,7 +3,7 @@
 An original first-person city game for the Commodore 64 (PAL), written in 6502 assembly language.
 It runs on the real machine, in an emulator, and in the browser.
 
-**Play in the browser:** https://tedd.github.io/Tedd.KernalCity/ (the game starts at once; the first key or click
+**Play in the browser:** https://kernal.no/ (the game starts at once; the first key or click
 makes it full screen and starts the sound).
 
 ![Title](docs/title.png) ![On foot](docs/game.png) ![In a car](docs/driving.png)
