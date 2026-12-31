@@ -2,7 +2,7 @@
   "mcpServers": {
     "c64dev": {
       "command": "c64dev",
-      "args": ["mcp", "--no-boot", "--no-drive"]
+      "args": ["mcp", "--no-roms"]
     }
   }
 }

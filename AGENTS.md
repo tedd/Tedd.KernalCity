@@ -7,11 +7,11 @@ you change the code.
 
 - `game/`: a Commodore 64 game in 6502 assembly language. One source file, `kernalcity.asm`, plus generated tables.
 - `release/`: the built game (`.prg`, `.d64`, `.t64`, `.crt`). These files are committed. The web page embeds
-  `release/kernalcity.crt`. **After a change of the game you must build and commit `release/` again**, or the page
-  shows the old game.
+  `release/kernalcity.crt`. **After a change of the game, build and commit `release/` again**: the page gets the
+  fresh build from the workflow, but the download files in the repository do not.
 - `web/KernalCity.Web/`: a Blazor WebAssembly page. It runs the Tedd.Commodore emulator and starts the cartridge.
-- `.github/workflows/pages.yml`: publishes the page to GitHub Pages at each push to `main`. It does not build the
-  game (see section 4).
+- `.github/workflows/pages.yml`: at each push to `main` it builds the game from source, runs `game/check.sh`,
+  compiles the page with the cartridge of that build and publishes it to GitHub Pages (see section 4).
 
 The game is original. Do not turn it into a copy of an existing game (names, characters, art, levels).
 
@@ -35,13 +35,10 @@ in `tools/list` and in `c64dev tools`.
 dotnet tool install -g Tedd.Commodore.DevTools.Cli
 ```
 
-**Version.** This project uses the tools `file_create` and `state`, the option `"listing":false` of `assemble`
-and address arguments with an offset (`"exh+6"`). These are in the source of Tedd.Commodore later than package
-version 0.1.86 (branch `master`, commit "DevTools: address arguments accept sums" and later). Check with
-`c64dev tools`: if it does not show `file_create`, the installed version is too old. Then build the tool from
-source. If the clone does not have that commit either, the tools are not yet public: tell the person, and use only
-`assemble` (without `"listing"`), `run`, `screenshot`, the debugger and `profile`, which version 0.1.86 has. In
-that case you cannot run `game/build.sh` or the scripts in `game/tests` as they are.
+**Version.** Version 0.1.94 or later is necessary (tools `file_create` and `state`, option `--no-roms`, option
+`"listing":false` of `assemble`, address arguments with an offset such as `"exh+6"`). Check with
+`c64dev tools`: it must show `file_create`. Update with `dotnet tool update -g Tedd.Commodore.DevTools.Cli`.
+The tool can also be built from source:
 
 ```
 git clone https://github.com/tedd/Tedd.Commodore
@@ -49,24 +46,25 @@ dotnet build Tedd.Commodore/src/Tedd.Commodore.DevTools.Cli -c Release
 # the command is then Tedd.Commodore/src/Tedd.Commodore.DevTools.Cli/bin/Release/net11.0/c64dev
 ```
 
-**ROM images.** `c64dev` needs a ROM set to make a machine, although the game itself uses no ROM.
-`c64dev fetch-openroms` downloads the free OpenROMs into `~/.c64dev/roms`. Original Commodore ROMs are given with
-`--roms <directory>` or the environment variable `C64_ROMS`. Never commit a Commodore ROM to this repository.
+**ROM images.** None are necessary. The game uses no ROM, and all scripts of this repository start `c64dev` with
+`--no-roms` (a Commodore 64 with empty ROMs). Only a test on the emulated 1541 disk drive needs the original
+Commodore ROMs (`--roms <directory>` or the environment variable `C64_ROMS`). Never commit a Commodore ROM to this
+repository.
 
 ### 2.2 The MCP server
 
 `.mcp.json` in the repository root registers the server for clients that read this file (Claude Code and others):
 
 ```json
-{ "mcpServers": { "c64dev": { "command": "c64dev", "args": ["mcp", "--no-boot", "--no-drive"] } } }
+{ "mcpServers": { "c64dev": { "command": "c64dev", "args": ["mcp", "--no-roms"] } } }
 ```
 
-Manual registration: `claude mcp add c64dev -- c64dev mcp --no-boot --no-drive`.
+Manual registration: `claude mcp add c64dev -- c64dev mcp --no-roms`.
 
-- `--no-boot`: the machine does not run to the BASIC prompt. The game is put into memory with `assemble` and
-  started with `cpu_set`, thus BASIC is not necessary.
-- `--no-drive`: no 1541. Remove this option only to test `release/kernalcity.d64` on the emulated drive (this
-  needs the original 1541 ROM).
+- `--no-roms`: a machine with empty ROMs. It does not run to the BASIC prompt and has no disk drive. The game is
+  put into memory with `assemble` and started with `cpu_set`.
+- To test `release/kernalcity.d64` on the emulated 1541, start `c64dev` with `--roms <directory>` (original ROMs)
+  in place of `--no-roms`.
 - If `c64dev` is not in the path, put the full path of the built command in `command`.
 - A machine with a window (picture and sound, a person can play): start the SDL2 or WPF front-end of
   Tedd.Commodore with `--mcp-port 6464` and connect to `http://localhost:6464/mcp`.
@@ -102,8 +100,12 @@ Run all commands from the repository root. Set `C64DEV` to the command if it is 
    in the comments of the script (cash after shooting, in car, win state, health after death and after restart).
 4. Speed: `game/test.sh game/tests/profile.txt`. The game shows its frame rate (`FPS`) and stores it at `$97`.
    The value at this time is `$11` to `$12` (17 to 18). Do not accept a change that makes it lower without a reason.
-5. Build the media: `game/build.sh "$C64DEV"`. This writes `release/` and `game/cartdata.inc`.
-6. Test the built cartridge, then commit source, generated `.inc` files and `release/` together.
+5. Automatic check: `game/check.sh` runs the function test and compares the values. Exit code 0 is a pass. The
+   build pipeline runs the same check and stops the deployment if it fails. When you add a function to the game,
+   add a test for it to `game/tests/play.txt` and a line to `game/check.sh`.
+6. Build the media: `game/build.sh "$C64DEV"`. This writes `release/` and `game/cartdata.inc`. The build is
+   deterministic: the same source gives the same files.
+7. Commit source, generated `.inc` files and `release/` together, then push. The workflow does the rest.
 
 `game/test.sh` runs `gen.py` first, thus the generated files are always current.
 
@@ -137,8 +139,9 @@ printed by the build (`CRT ... byte(s) of ROM`); the limit is 16,384. At this ti
 about 350 bytes left.** A larger game needs a different cartridge type (the tools write type 0 only) or
 compression, or the page must load the `.prg` in a different way.
 
-The GitHub workflow does not build the game, because the published tool version cannot yet do it. When a version
-with `file_create` is on nuget.org, a build step can be added before the publish.
+The GitHub workflow (`.github/workflows/pages.yml`) installs `c64dev` from nuget.org, runs `game/build.sh` and
+`game/check.sh`, then publishes the page with the cartridge of that build. It warns when the committed `release/`
+differs from the build, and it keeps the media files as the artifact `kernalcity-media`.
 
 ## 5. The game code
 

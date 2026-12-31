@@ -1,6 +1,11 @@
-# Compiles the web page of Kernal City (Blazor WebAssembly, compiled ahead of time) and puts it on GitHub Pages.
+# Builds and tests the game, compiles the web page of Kernal City (Blazor WebAssembly, compiled ahead of time) and
+# puts it on GitHub Pages.
 # Repository setting: Settings > Pages > Source must be "GitHub Actions".
-# The game media in release/ are built on a development computer (game/build.sh) and committed.
+#
+# The game is built from source with c64dev (NuGet tool Tedd.Commodore.DevTools.Cli, a Commodore 64 with an
+# assembler and media writers). No ROM images are necessary. The page embeds the cartridge of this build; the
+# media files are also kept as a workflow artifact. The files in release/ are the same build, committed for
+# persons who download the repository.
 
 name: Pages
 
@@ -23,7 +28,7 @@ env:
 
 jobs:
   web:
-    name: WebAssembly to GitHub Pages
+    name: Game and WebAssembly page to GitHub Pages
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -36,6 +41,29 @@ jobs:
           dotnet-quality: preview
       - name: Install wasm-tools workload
         run: dotnet workload install wasm-tools --skip-manifest-update || dotnet workload install wasm-tools
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Install c64dev
+        run: |
+          dotnet tool install -g Tedd.Commodore.DevTools.Cli
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+          export PATH="$PATH:$HOME/.dotnet/tools"
+          # file_create is in version 0.1.94 and later
+          c64dev tools | grep -q file_create
+      - name: Build the game (release/*.prg, .d64, .t64, .crt)
+        run: game/build.sh c64dev
+      - name: Test the game
+        run: game/check.sh
+      - name: Compare with the committed media
+        run: |
+          # Not an error: the page uses the build of this run. A difference means that release/ must be committed again.
+          git diff --stat -- release game/*.inc || true
+          git diff --quiet -- release || echo "::warning::release/ in the repository is older than the source. Run game/build.sh and commit release/."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernalcity-media
+          path: release/kernalcity.*
       - name: Publish
         run: dotnet publish web/KernalCity.Web/KernalCity.Web.csproj -c Release -o publish/web
       - name: Prepare for GitHub Pages

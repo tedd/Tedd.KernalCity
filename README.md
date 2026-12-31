@@ -45,7 +45,7 @@ The game has its own font and uses no ROM routine, thus it needs no KERNAL, BASI
 | [game](game) | The source of the game: `kernalcity.asm`, the generators `gen.py` and `mkcart.py`, the cartridge loader `cart.asm`, the build script and the test scripts. |
 | [release](release) | The built media files (committed; the page embeds `kernalcity.crt`). |
 | [web/KernalCity.Web](web/KernalCity.Web) | The web page: the [Tedd.Commodore](https://github.com/tedd/Tedd.Commodore) emulator compiled to WebAssembly. |
-| [.github/workflows/pages.yml](.github/workflows/pages.yml) | Compiles the page and puts it on GitHub Pages at each push to `main`. |
+| [.github/workflows/pages.yml](.github/workflows/pages.yml) | Builds and tests the game, compiles the page and puts it on GitHub Pages at each push to `main`. |
 | [AGENTS.md](AGENTS.md) | The development manual: tools, MCP server, build, tests, structure of the code. Written for AI agents and for persons. |
 
 ## Technique
