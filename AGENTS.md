@@ -37,7 +37,11 @@ dotnet tool install -g Tedd.Commodore.DevTools.Cli
 
 **Version.** This project uses the tools `file_create` and `state`, the option `"listing":false` of `assemble`
 and address arguments with an offset (`"exh+6"`). These are in the source of Tedd.Commodore later than package
-version 0.1.86. If `c64dev tools` does not show `file_create`, build the tool from source:
+version 0.1.86 (branch `master`, commit "DevTools: address arguments accept sums" and later). Check with
+`c64dev tools`: if it does not show `file_create`, the installed version is too old. Then build the tool from
+source. If the clone does not have that commit either, the tools are not yet public: tell the person, and use only
+`assemble` (without `"listing"`), `run`, `screenshot`, the debugger and `profile`, which version 0.1.86 has. In
+that case you cannot run `game/build.sh` or the scripts in `game/tests` as they are.
 
 ```
 git clone https://github.com/tedd/Tedd.Commodore
@@ -227,6 +231,13 @@ ahead-of-time compilation.
 
 Check after a change: the title shows text, fire starts the game, the keys move the player, the browser console
 has no error.
+
+Input detail: a short tap of a key or touch button is shorter than one game frame. `c64.js` (`MIN_KEY_MS`) and
+`App.razor` (`MinPressMs`) hold each press for a minimum of 130 ms. Do not remove this.
+
+Full screen detail: the request is made at each gesture until the browser accepts it one time; after that only
+the key F and the button change it. A touch permits full screen at its end (`pointerup`), not at its start.
+Safari on an iPhone has no full screen for page elements: there the game fills the browser window only.
 
 GitHub Pages: repository Settings > Pages > Source must be "GitHub Actions".
 

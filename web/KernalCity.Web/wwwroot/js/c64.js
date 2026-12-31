@@ -26,6 +26,7 @@ let tickFn = null;
 let inputHandlers = null;
 
 const runtimeVersion = "1.0";
+const MIN_KEY_MS = 130;
 
 // ---------------------------------------------------------------- video
 
@@ -114,17 +115,35 @@ export function attachInput(focusElementId, onKey, onBlur) {
     const el = document.getElementById(focusElementId);
     if (!el) throw new Error("element '" + focusElementId + "' not found");
     const hasFocus = () => document.activeElement === el || el.contains(document.activeElement);
+    // A game frame is longer than a short tap of a key (about 55 ms at 18 frames per second). Thus a key stays
+    // down for a minimum time, or the game does not see the tap.
+    const downAt = new Map();      // code -> time of the keydown
+    const pending = new Map();     // code -> timer of a delayed release
     const keydown = e => {
         if (!hasFocus()) return;
         ensureAudioRunning();          // a key press is a user gesture: good moment to unblock audio
         if (e.repeat) { e.preventDefault(); return; }
+        const timer = pending.get(e.code);
+        if (timer) { clearTimeout(timer); pending.delete(e.code); }
+        downAt.set(e.code, performance.now());
         if (onKey(e.code, true)) e.preventDefault();
     };
     const keyup = e => {
         if (!hasFocus()) return;
+        const held = performance.now() - (downAt.get(e.code) ?? 0);
+        if (held < MIN_KEY_MS) {
+            e.preventDefault();
+            const code = e.code;
+            pending.set(code, setTimeout(() => { pending.delete(code); onKey(code, false); }, MIN_KEY_MS - held));
+            return;
+        }
         if (onKey(e.code, false)) e.preventDefault();
     };
-    const blur = () => onBlur();
+    const blur = () => {
+        for (const timer of pending.values()) clearTimeout(timer);
+        pending.clear();
+        onBlur();
+    };
     const pointerdown = () => ensureAudioRunning();
     document.addEventListener("keydown", keydown);
     document.addEventListener("keyup", keyup);
@@ -210,22 +229,29 @@ function toggleFullscreen(el, onlyEnter) {
 export function attachGestures(stageId, buttonId) {
     const el = document.getElementById(stageId);
     if (!el) return;
-    let first = true;
+    // Full screen is requested at each gesture until the browser accepts it one time. After that only the key F
+    // and the button change it, thus a person who leaves full screen (Esc) stays in the window.
+    let entered = false;
+    const onChange = () => { if (document.fullscreenElement || document.webkitFullscreenElement) entered = true; };
+    document.addEventListener("fullscreenchange", onChange);
+    document.addEventListener("webkitfullscreenchange", onChange);
     const gesture = () => {
         ensureAudioRunning();
         el.focus({ preventScroll: true });
-        if (first) { first = false; toggleFullscreen(el, true); }
+        if (!entered) toggleFullscreen(el, true);
     };
     document.addEventListener("keydown", e => {
-        if (e.repeat) return;
-        if (e.code === "KeyF" && !first) { toggleFullscreen(el, false); return; }
-        if (e.code !== "Escape" && e.code !== "F11") gesture();
+        if (e.repeat || e.code === "Escape" || e.code === "F11") return;
+        if (e.code === "KeyF" && entered) { toggleFullscreen(el, false); return; }
+        gesture();
     });
-    document.addEventListener("pointerdown", gesture);
+    // A touch permits full screen at its end (pointerup / click), a mouse also at pointerdown.
+    document.addEventListener("pointerdown", e => { if (e.pointerType === "mouse") gesture(); else ensureAudioRunning(); });
+    document.addEventListener("pointerup", e => { if (e.pointerType !== "mouse") gesture(); });
     const button = document.getElementById(buttonId);
     if (button) {
-        button.addEventListener("pointerdown", e => e.stopPropagation());
-        button.addEventListener("click", () => { first = false; ensureAudioRunning(); toggleFullscreen(el, false); el.focus({ preventScroll: true }); });
+        for (const type of ["pointerdown", "pointerup"]) button.addEventListener(type, e => e.stopPropagation());
+        button.addEventListener("click", () => { entered = true; ensureAudioRunning(); toggleFullscreen(el, false); el.focus({ preventScroll: true }); });
     }
     el.addEventListener("contextmenu", e => e.preventDefault());
 }

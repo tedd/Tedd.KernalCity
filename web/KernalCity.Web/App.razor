@@ -106,9 +106,33 @@
         }
     }
 
-    private void Joy(JoystickInput input, bool pressed) => _session?.SetJoystick(2, input, pressed);
+    // A touch button stays down for a minimum time: a game frame is longer than a short tap.
+    private const int MinPressMs = 130;
+    private readonly Dictionary<int, long> _pressedAt = new();
+    private readonly Dictionary<int, int> _pressCount = new();
 
-    private void Car(bool pressed) => _session?.SetKey(Tedd.Commodore.Emulator.C64.C64Key.Space, pressed);
+    private void Joy(JoystickInput input, bool pressed) =>
+        Press((int)input, pressed, on => _session?.SetJoystick(2, input, on));
+
+    private void Car(bool pressed) =>
+        Press(100, pressed, on => _session?.SetKey(Tedd.Commodore.Emulator.C64.C64Key.Space, on));
+
+    private async void Press(int id, bool pressed, Action<bool> set)
+    {
+        long now = Environment.TickCount64;
+        if (pressed)
+        {
+            _pressedAt[id] = now;
+            _pressCount[id] = _pressCount.GetValueOrDefault(id) + 1;
+            set(true);
+            return;
+        }
+        if (!_pressedAt.Remove(id, out long at)) return;     // not down (pointerleave after pointerup)
+        int count = _pressCount[id];
+        long wait = MinPressMs - (now - at);
+        if (wait > 0) await Task.Delay((int)wait);
+        if (_pressCount[id] == count) set(false);            // not pressed again in the meantime
+    }
 
     public void Dispose()
     {
