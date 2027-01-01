@@ -1,9 +1,12 @@
-# Function test: shooting, the car, a car with a driver, the police, the beach, the cases and the boat (win),
-# death and restart. game/check.sh runs this script and compares the memory dumps, in their order, with the
-# expected values. Run from the repository root:  game/test.sh game/tests/play.txt
-# Zero-page names (hp = $5b, heat = $5c, cashb = $a1, incar = $59, cases = $5d, state = $a0, npolice = $91,
-# zone = $ac, curtune = $ad, fps = $97) are constants of the source. Only labels are symbols of the tools, thus
-# the scripts use the numbers.
+# Function test: shooting, the car (entry, dashboard), a car with a driver, the police, the beach, the cases and
+# the boat (win), death and restart, the city and the traffic. game/check.sh runs this script and compares the
+# memory dumps, in their order, with the expected values. Run from the repository root:
+#   game/test.sh game/tests/play.txt
+# Zero-page names (hp = $5b, heat = $5c, cashb = $a1, incar = $59, spd = $5a, cases = $5d, state = $a0,
+# npolice = $91, zone = $ac, curtune = $ad, fps = $97, vbot = $d2, pxc = $12, pyc = $15) and the entity arrays
+# (BSS in the source: etype = $73c4, exl = $73e4, exh = $7404, eyl = $7424, eyh = $7444; entity n is at
+# array + n) are constants of the source. Only labels are symbols of the tools, thus the scripts use the numbers.
+# The player starts at cell (4, 4) and looks east; the parked car (entity 10) is at (8, 4).
 assemble {"path":"game/kernalcity.asm","listing":false}
 cpu_set {"pc":"$0810"}
 run {"frames":30}
@@ -13,42 +16,64 @@ joystick {"port":2,"fire":false}
 run {"frames":60}
 state {"action":"save","name":"start"}
 # --- 1. shooting: a gang member (entity 6) 3 cells in front of the player. Expected: cash (cashb) not zero.
-mem_write {"address":"exh+6","hex":"05"}
-mem_write {"address":"eyh+6","hex":"03"}
-mem_write {"address":"exl+6","hex":"80"}
-mem_write {"address":"eyl+6","hex":"80"}
-# the player into row 3 (pyc = $15), thus the enemy is straight ahead (the view at the start is east)
-mem_write {"address":"$15","hex":"03"}
+mem_write {"address":"$740a","hex":"07"}
+mem_write {"address":"$744a","hex":"04"}
+mem_write {"address":"$73ea","hex":"80"}
+mem_write {"address":"$742a","hex":"80"}
 run {"frames":20}
 joystick {"port":2,"fire":true}
 run {"frames":80}
 joystick {"port":2,"fire":false}
 mem_read {"address":"$a1","length":3}
 screenshot {}
-# --- 2. the parked car: walk to it, SPACE, drive. Expected: incar = 01, spd not zero, heat = 00.
+# --- 2. the parked car. SPACE at the start, 4 cells from the car: nothing. Expected: incar = 00.
 state {"action":"load","name":"start"}
-joystick {"port":2,"up":true}
-run {"frames":45}
-joystick {"port":2,"up":false}
 key {"key":"space","action":"press"}
 run {"frames":10}
 key {"key":"space","action":"release"}
+run {"frames":20}
+mem_read {"address":"$59","length":1}
+# Walk to the car, SPACE, drive. Expected: incar = 01, spd not zero; the dashboard: vbot = 10.
+joystick {"port":2,"up":true}
+run {"frames":105}
+joystick {"port":2,"up":false}
+run {"frames":10}
+screenshot {}
+key {"key":"space","action":"press"}
+run {"frames":10}
+key {"key":"space","action":"release"}
+run {"frames":30}
 joystick {"port":2,"up":true}
 run {"frames":120}
 joystick {"port":2,"up":false}
-mem_read {"address":"$59","length":4}
+mem_read {"address":"$59","length":2}
+mem_read {"address":"$d2","length":1}
+screenshot {}
+# Stop, SPACE: the player leaves the car. Expected: incar = 00, vbot = 14 (the full view).
+joystick {"port":2,"down":true}
+run {"frames":40}
+joystick {"port":2,"down":false}
+run {"frames":60}
+key {"key":"space","action":"press"}
+run {"frames":10}
+key {"key":"space","action":"release"}
+run {"frames":30}
+mem_read {"address":"$59","length":1}
+mem_read {"address":"$d2","length":1}
 screenshot {}
 # --- 3. a car with a driver (entity 13) next to the player: it stops, SPACE takes it.
 # Expected: incar = 01 and heat = 01. Then the police come and the chase tune plays: npolice not zero, curtune = 01.
 state {"action":"load","name":"start"}
-mem_write {"address":"exh+13","hex":"03"}
-mem_write {"address":"exl+13","hex":"20"}
-mem_write {"address":"eyh+13","hex":"02"}
+mem_write {"address":"$7411","hex":"05"}
+mem_write {"address":"$7451","hex":"04"}
+mem_write {"address":"$73f1","hex":"20"}
+mem_write {"address":"$7431","hex":"80"}
 run {"frames":20}
+screenshot {}
 key {"key":"space","action":"press"}
 run {"frames":10}
 key {"key":"space","action":"release"}
-run {"frames":10}
+run {"frames":30}
 mem_read {"address":"$59","length":4}
 screenshot {}
 run {"frames":200}
@@ -58,80 +83,85 @@ mem_read {"address":"$ad","length":1}
 # officer gets out. Expected: the type of entity 31 is 03 (officer).
 state {"action":"load","name":"start"}
 mem_write {"address":"$5c","hex":"02"}
-mem_write {"address":"etype+31","hex":"08"}
-mem_write {"address":"ecol+31","hex":"06"}
-mem_write {"address":"exh+31","hex":"06"}
-mem_write {"address":"exl+31","hex":"80"}
-mem_write {"address":"eyh+31","hex":"02"}
-mem_write {"address":"eyl+31","hex":"80"}
+mem_write {"address":"$73e3","hex":"08"}
+mem_write {"address":"$74e3","hex":"06"}
+mem_write {"address":"$7423","hex":"07"}
+mem_write {"address":"$7463","hex":"04"}
+mem_write {"address":"$7403","hex":"80"}
+mem_write {"address":"$7443","hex":"80"}
 run {"frames":25}
 screenshot {}
 run {"frames":60}
-mem_read {"address":"etype+31","length":1}
-# --- 5. the beach: the player at cell (28, 2). Expected: zone = 07 (sand).
+mem_read {"address":"$73e3","length":1}
+# --- 5. the beach: the player at cell (86, 4). Expected: zone = 04 (sand).
 state {"action":"load","name":"start"}
-mem_write {"address":"$12","hex":"1c"}
+mem_write {"address":"$12","hex":"56"}
 run {"frames":20}
 mem_read {"address":"$ac","length":1}
 screenshot {}
-# --- 6. the last case (entity 16) next to the player. Expected: state = 00 (no win yet), heat = 03.
+# --- 6. the last case (entity 16) in front of the player. Expected: state = 00 (no win yet), heat = 03.
 state {"action":"load","name":"start"}
-mem_write {"address":"exh+16","hex":"03"}
-mem_write {"address":"eyh+16","hex":"02"}
+mem_write {"address":"$7414","hex":"05"}
+mem_write {"address":"$7454","hex":"04"}
+mem_write {"address":"$73f4","hex":"80"}
+mem_write {"address":"$7434","hex":"80"}
 mem_write {"address":"$5d","hex":"01"}
 joystick {"port":2,"up":true}
 run {"frames":40}
 joystick {"port":2,"up":false}
 mem_read {"address":"$a0","length":1}
 mem_read {"address":"$5c","length":1}
-# --- 7. win: all cases collected (cases = 0), the boat (entity 26) next to the player. Expected: state = 02.
+# --- 7. win: all cases collected (cases = 0), the boat (entity 26) in front of the player. Expected: state = 02.
 state {"action":"load","name":"start"}
-mem_write {"address":"exh+26","hex":"03"}
-mem_write {"address":"eyh+26","hex":"02"}
+mem_write {"address":"$741e","hex":"05"}
+mem_write {"address":"$745e","hex":"04"}
+mem_write {"address":"$73fe","hex":"80"}
+mem_write {"address":"$743e","hex":"80"}
 mem_write {"address":"$5d","hex":"00"}
 joystick {"port":2,"up":true}
 run {"frames":40}
 joystick {"port":2,"up":false}
 mem_read {"address":"$a0","length":1}
 screenshot {}
-# --- 8. the end of the game with the joystick only, on foot: the last case (entity 16) at (19, 14) gives heat 3,
-# then 12 cells to the boat at (30, 15) while the police come. Expected: state = 02.
+# --- 8. the end of the game with the joystick only, on foot: the player on the beach at (86, 38), the last case
+# (entity 16) at (88, 38) gives heat 3, then along the pier to the boat at (93, 38). Expected: state = 02.
 # (The other cases are still there in this test, thus the compass is not correct here.)
 state {"action":"load","name":"start"}
-mem_write {"address":"$12","hex":"12"}
-mem_write {"address":"$15","hex":"0e"}
-mem_write {"address":"exh+16","hex":"13"}
-mem_write {"address":"eyh+16","hex":"0e"}
+mem_write {"address":"$12","hex":"56"}
+mem_write {"address":"$15","hex":"26"}
+mem_write {"address":"$7414","hex":"58"}
+mem_write {"address":"$7454","hex":"26"}
+mem_write {"address":"$73f4","hex":"80"}
+mem_write {"address":"$7434","hex":"80"}
 mem_write {"address":"$5d","hex":"01"}
+run {"frames":20}
+screenshot {}
 joystick {"port":2,"up":true}
-run {"frames":225}
-joystick {"port":2,"up":true,"right":true}
-run {"frames":14}
-joystick {"port":2,"up":true,"right":false}
-run {"frames":60}
+run {"frames":260}
 joystick {"port":2,"up":false}
 run {"frames":20}
 mem_read {"address":"$a0","length":1}
 screenshot {}
-# --- 9. the same by car: the parked car (entity 10) is put at the player. Expected: state = 02, incar = 01.
+# --- 9. the same by car: the parked car (entity 10) is put in front of the player. Expected: state = 02, incar = 01.
 state {"action":"load","name":"start"}
-mem_write {"address":"$12","hex":"12"}
-mem_write {"address":"$15","hex":"0e"}
-mem_write {"address":"exh+16","hex":"13"}
-mem_write {"address":"eyh+16","hex":"0e"}
-mem_write {"address":"exh+10","hex":"12"}
-mem_write {"address":"eyh+10","hex":"0e"}
+mem_write {"address":"$12","hex":"56"}
+mem_write {"address":"$15","hex":"26"}
+mem_write {"address":"$7414","hex":"59"}
+mem_write {"address":"$7454","hex":"26"}
+mem_write {"address":"$73f4","hex":"80"}
+mem_write {"address":"$7434","hex":"80"}
+mem_write {"address":"$740e","hex":"57"}
+mem_write {"address":"$744e","hex":"26"}
+mem_write {"address":"$73ee","hex":"00"}
+mem_write {"address":"$742e","hex":"80"}
 mem_write {"address":"$5d","hex":"01"}
-run {"frames":10}
+run {"frames":20}
 key {"key":"space","action":"press"}
 run {"frames":10}
 key {"key":"space","action":"release"}
+run {"frames":20}
 joystick {"port":2,"up":true}
-run {"frames":75}
-joystick {"port":2,"up":true,"right":true}
-run {"frames":10}
-joystick {"port":2,"up":true,"right":false}
-run {"frames":30}
+run {"frames":110}
 joystick {"port":2,"up":false}
 run {"frames":20}
 mem_read {"address":"$a0","length":1}
@@ -141,8 +171,10 @@ screenshot {}
 # Expected: hp = 00, then 64 after the restart.
 state {"action":"load","name":"start"}
 mem_write {"address":"$5b","hex":"01"}
-mem_write {"address":"exh+6","hex":"05"}
-mem_write {"address":"eyh+6","hex":"02"}
+mem_write {"address":"$740a","hex":"07"}
+mem_write {"address":"$744a","hex":"04"}
+mem_write {"address":"$73ea","hex":"80"}
+mem_write {"address":"$742a","hex":"80"}
 run {"frames":500}
 mem_read {"address":"$5b","length":1}
 screenshot {}
@@ -155,4 +187,12 @@ run {"frames":8}
 joystick {"port":2,"fire":false}
 run {"frames":50}
 mem_read {"address":"$5b","length":1}
+screenshot {}
+# --- 11. the city and the traffic: the map and the entities after 15 seconds go to files. game/tests/city.py
+# (run by game/check.sh) checks that each free cell can be reached from the start, and that the cars with a
+# driver (entities 13-15) are on the road.
+state {"action":"load","name":"start"}
+run {"frames":750}
+mem_save {"path":"game/tests/out/map.bin","address":"$8000","length":19968,"space":"ram"}
+mem_save {"path":"game/tests/out/ent.bin","address":"$73c4","length":288,"space":"ram"}
 screenshot {}

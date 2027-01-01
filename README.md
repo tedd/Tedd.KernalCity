@@ -10,9 +10,11 @@ makes it full screen and starts the sound).
 
 ## The game
 
-Eight cases of cash are hidden in a city of 32 x 32 cells and on its beach. Collect them all, then escape with the
-boat at the beach. Gang members shoot at you. Parked cars can be taken, and also cars with a driver: they stop
-when you stand near them. A car is fast and it runs over enemies, but a collision with a wall costs health.
+Eight cases of cash are hidden in a city of 96 x 78 cells and on its beach. The city has streets with lanes,
+pavements and crossings, parks and squares; the game makes it at its start from a random seed (16-bit xorshift).
+Collect all cases, then escape with the boat at the end of the pier. Gang members shoot at you. Walk to a parked
+car and press SPACE to take it. A car with a driver drives in its lane and stops when you stand near it: then
+you can hijack it. A car is fast and it runs over enemies, but a collision with a wall costs health.
 If you hit a citizen or take a car with a driver, the police come ("heat"): officers on foot who shoot, and
 police cars that follow you and ram your car. The heat goes down with time. The last case gives heat 3: the way to the
 boat is a chase. Medical kits give health back. The bottom line of the status display tells where the next goal
@@ -23,7 +25,7 @@ is. The music has two tunes: one for the city and one for the chase.
 | Joystick in port 2, left / right | Arrow keys or A / D | Turn |
 | Joystick up / down | Arrow keys or W / S | Walk or drive forward / backward |
 | Fire | Shift, X or Enter | Shoot (on foot) |
-| SPACE | Space | Take the car next to you / get out |
+| SPACE | Space | Take or hijack the car next to you / get out |
 | | F | Full screen on / off |
 
 On a telephone or tablet the page shows touch controls.
@@ -53,20 +55,23 @@ The game has its own font and uses no ROM routine, thus it needs no KERNAL, BASI
 
 ## Technique
 
-- Raycaster in character mode: 40 columns x 22 rows in extended colour mode. A raster interrupt changes to
+- Raycaster in character mode: 40 columns x 20 rows in extended colour mode. A raster interrupt changes to
   standard text mode for the status lines. Special edge characters give three height steps for each row, thus a
-  wall has 66 height steps.
+  wall has 60 height steps.
 - One ray is cast for each even column (grid DDA, 8.8 fixed point, multiplication with tables of squares). An odd
-  column is interpolated when its two neighbours hit the same wall at a similar distance.
+  column is interpolated when its two neighbours hit the same wall at a similar distance. Each column keeps the
+  result of its ray: when the player only turns, the results move sideways and only the new columns get a ray.
+- The ray also finds where the floor changes (road, crossing, pavement, grass, sand, pier). The floor is drawn
+  with two of the four background colours and three characters.
 - Logarithm tables replace the divisions (fisheye correction, wall height, sprite projection).
 - Only the cells that changed since the previous frame are written to the screen.
 - People, cars and pickups are multicolour sprites in three size classes, sorted by distance and hidden behind
   walls with the depth of each column.
-- The sea is a wall type that is drawn from the horizon down, thus it looks like a flat surface. The floor colour
-  changes to sand when the player is on the beach.
+- The sea is a wall type that is drawn from the horizon down, thus it looks like a flat surface.
+- In a car the raster interrupt starts the text mode four rows earlier: these rows are the dashboard.
 - Sound: a music player in the interrupt with two SID voices; the third voice has the effects, the siren and the
   engine.
-- Speed: 17 to 18 game frames per second on a PAL machine.
+- Speed: 11 to 13 game frames per second on a PAL machine while the player moves, more when the view stands still.
 
 ## How it was made
 

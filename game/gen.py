@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates tables.inc (math and drawing tables) and city.inc (the map) for Kernal City."""
+"""Generates tables.inc (math and drawing tables), data.inc (entities, music, font, sprites) and defs.inc for Kernal City."""
 import math, random, sys, os
 
 OUT = os.path.dirname(os.path.abspath(__file__))
@@ -31,8 +31,9 @@ with open(os.path.join(OUT, "tables.inc"), "w", newline="\n") as f:
     ddx, ddy, sgx, sgy, c127, s127 = [], [], [], [], [], []
     for a in range(256):
         c = math.cos(2 * math.pi * a / 256); s = math.sin(2 * math.pi * a / 256)
-        ddx.append(65535 if abs(c) < 1e-9 else min(65535, round(256 / abs(c))))
-        ddy.append(65535 if abs(s) < 1e-9 else min(65535, round(256 / abs(s))))
+        # the distance between two crossings, minus 1: the DDA adds it with the carry set
+        ddx.append((65535 if abs(c) < 1e-9 else min(65535, round(256 / abs(c)))) - 1)
+        ddy.append((65535 if abs(s) < 1e-9 else min(65535, round(256 / abs(s)))) - 1)
         sgx.append(0 if c > 0 else 0x80); sgy.append(0 if s > 0 else 0x80)
         c127.append(round(c * 127)); s127.append(round(s * 127))
     emit(f, "ddxlo", [v & 255 for v in ddx]); emit(f, "ddxhi", [v >> 8 for v in ddx])
@@ -67,53 +68,19 @@ with open(os.path.join(OUT, "tables.inc"), "w", newline="\n") as f:
         for r in range(20):
             f.write(f"    sta ${base + 40 * r:04x},x\n")
         f.write("    sta scratch,x\n    rts\n")
+    # --- log -> the screen row where the floor changes at that distance (rounded to a row)
+    emit(f, "frowtab", [min(20, (HORIZON + min(HORIZON, round(HS / (2 ** (i / LOGS) / 8))) + 4) >> 3) for i in range(256)])
     emit(f, "rowlo", [(0x0400 + 40 * r) & 255 for r in range(25)])
     emit(f, "rowhi", [(0x0400 + 40 * r) >> 8 for r in range(25)])
 
 # ------------------------------------------------------------------------------------------------------------
-# The city: 32 x 32 cells, 0 = open, 1..15 = building type. Streets are two cells wide.
-random.seed(64)
-N = 32
-city = [[1] * N for _ in range(N)]
-def road(i): return (i % 6) in (1, 2) and i < 31
-for y in range(1, N - 1):
-    for x in range(1, N - 1):
-        if road(x) or road(y):
-            city[y][x] = 0
-# blocks
-BEACH = 27                                                # from this column to the east: sand, then the sea
-for by in range(5):
-    for bx in range(4):
-        x0, y0 = 3 + bx * 6, 3 + by * 6
-        kind = random.choice([0, 0, 0, 1, 2])             # 0 buildings, 1 park, 2 plaza with a tower
-        pal = random.sample([2, 3, 4, 5, 6, 7, 8, 9, 10, 11], 3)
-        for y in range(y0, y0 + 4):
-            for x in range(x0, x0 + 4):
-                if x >= N - 1 or y >= N - 1: continue
-                if kind == 0:
-                    city[y][x] = random.choice(pal)
-                elif kind == 1:
-                    city[y][x] = 12 if random.random() < 0.18 else 0          # trees
-                else:
-                    inner = x0 + 1 <= x <= x0 + 2 and y0 + 1 <= y <= y0 + 2
-                    city[y][x] = pal[0] if inner else 0
-        if kind == 0 and random.random() < 0.6:           # a cut corner or an alley
-            cx, cy = random.choice([(x0, y0), (x0 + 3, y0), (x0, y0 + 3), (x0 + 3, y0 + 3)])
-            if cx < N - 1 and cy < N - 1: city[cy][cx] = 0
-for y in range(N):
-    for x in range(N):
-        if x in (0, N - 1) or y in (0, N - 1): city[y][x] = 13
-# the beach: open sand with palms (12) and huts (15); the sea (14) is the east edge, with two bays
-for y in range(1, N - 1):
-    for x in range(BEACH, N - 1):
-        city[y][x] = 12 if x >= 28 and not road(y) and random.random() < 0.10 else 0
-    city[y][N - 1] = 14
-for y in list(range(8, 13)) + list(range(20, 24)): city[y][30] = 14
-for y in range(9, 12): city[y][29] = 14
-for x, y in ((27, 5), (27, 16), (27, 22)): city[y][x] = 15
-BOAT = (30, 15)
-for x, y in ((30, 15), (29, 15), (29, 14), (29, 16), (30, 14), (30, 16)): city[y][x] = 0
-
+# The city is made by the game at its start (mkcity in kernalcity.asm): 96 x 78 cells. These constants describe it.
+MAPW, MAPH = 96, 78
+SANDX = 85                                                # from this column to the east: the beach, then the sea
+FAR = 32                                                  # rays end at this distance (cells)
+F_ROAD, F_CROSS, F_PAVE, F_GRASS, F_SAND, F_PIER = 0, 1, 2, 3, 4, 5      # floor types: the values of free cells
+START = (4, 4)
+BOAT = (93, 38)                                           # at the end of the pier
 
 # ------------------------------------------------------------------------------------------------------------
 # Sprites: multicolour, 12 x 21 fat pixels. '.' transparent, 'a' sprite colour, 's' skin (multicolour 1), 'k' dark (multicolour 2)
@@ -175,14 +142,22 @@ def gun(fire):
         rect(g, 4, 0, 7, 3, 'a'); rect(g, 3, 1, 8, 2, 'a'); rect(g, 5, 0, 6, 3, 's')
     return g
 
-def wheel():
+def wheel(rot=0):
+    """The steering wheel: a ring and three spokes. rot turns it (degrees, positive = to the right)."""
     g = blank(12, 21)
     for y in range(21):
         for x in range(12):
-            dx = (x - 5.5) / 5.5; dy = (y - 12) / 9.0
+            dx = (x - 5.5) / 5.5; dy = (y - 11) / 9.5
             r = dx * dx + dy * dy
-            if 0.62 < r <= 1.0 and y < 20: g[y][x] = 'k'
-    rect(g, 4, 11, 7, 14, 'k'); rect(g, 1, 12, 10, 12, 'k'); rect(g, 5, 14, 6, 19, 'k'); rect(g, 5, 12, 6, 13, 'a')
+            if 0.60 < r <= 1.0: g[y][x] = 'k'
+    for ang in (0, 180, 90):                                          # spokes: left, right, down
+        a = math.radians(ang + rot)
+        for t in range(0, 100):
+            r = 0.8 * t / 100
+            x = 5.5 + 5.5 * r * math.cos(a); y = 11 + 9.5 * r * math.sin(a)
+            for yy in (int(y), int(y + 0.9)):
+                if 0 <= int(x + 0.5) < 12 and 0 <= yy < 21: g[yy][int(x + 0.5)] = 'k'
+    rect(g, 5, 10, 6, 12, 'a')                                        # the hub has the colour of the car
     return g
 
 def case():
@@ -211,51 +186,51 @@ def boat():
     rect(g, 0, 16, 11, 17, 'a'); rect(g, 1, 18, 10, 19, 'a'); rect(g, 2, 20, 9, 20, 'k')
     return g
 
-shapes += [case(), medkit(), boat()]
-SH = dict(GUN=0, GUNFIRE=1, WHEEL=2, PERSON=3, CAR=11, CASE=14, MEDKIT=15, BOAT=16)
+def boat_top():
+    """The near boat is two sprites: the sails ..."""
+    g = blank(12, 21)
+    rect(g, 5, 0, 5, 20, 'k')                                         # mast
+    for y in range(1, 20):
+        rect(g, 6, y, 6 + y * 5 // 19, y, 's')
+    for y in range(7, 20):
+        rect(g, 4 - (y - 7) * 4 // 12, y, 4, y, 'a')
+    return g
+
+def boat_hull():
+    """... and the hull."""
+    g = blank(12, 21)
+    rect(g, 5, 0, 5, 5, 'k')
+    rect(g, 0, 2, 11, 2, 'k')                                         # boom
+    rect(g, 0, 6, 11, 9, 'a'); rect(g, 1, 10, 10, 13, 'a'); rect(g, 2, 14, 9, 16, 'a')
+    rect(g, 0, 6, 11, 6, 's')
+    rect(g, 2, 17, 9, 17, 'k')
+    return g
+
+shapes += [case(), medkit(), boat(), wheel(-35), wheel(35), boat_top(), boat_hull()]
+SH = dict(GUN=0, GUNFIRE=1, WHEEL=2, PERSON=3, CAR=11, CASE=14, MEDKIT=15, BOAT=16, WHEELL=17, WHEELR=18,
+          BOATT=19, BOATH=20)
 
 # ------------------------------------------------------------------------------------------------------------
 # Entities
 T_PED, T_GANG, T_POLICE, T_PARKED, T_TRAFFIC, T_CASE, T_MEDKIT, T_POLCAR, T_BOAT = 1, 2, 3, 4, 5, 6, 7, 8, 9
 NENT = 32            # 27 entities at the start; the rest is free for the police and for a car that the player leaves
-roads = [(x, y) for y in range(1, N - 1) for x in range(1, N - 1) if city[y][x] == 0 and (road(x) or road(y))]
-yards = [(x, y) for y in range(1, N - 1) for x in range(1, N - 1) if city[y][x] == 0 and not (road(x) or road(y))]
-def far(p): return abs(p[0] - 2) + abs(p[1] - 2) >= 5
-random.shuffle(roads); random.shuffle(yards)
+random.seed(64)
+# (type, floor type of its place or None for a fixed place, colour, health, x, y). The game finds the places.
 ents = []
-def take(lst, cond=lambda p: True):
-    for i, p in enumerate(lst):
-        if cond(p) and all((p[0], p[1]) != (e[1], e[2]) for e in ents):
-            return lst.pop(i)
-    raise SystemExit("no place for an entity")
-def sand(p): return BEACH <= p[0] <= 29                               # the beach, away from the boat
-def yard(p): return p[0] < BEACH and far(p)
 for i in range(6):                                                    # two of the six people are on the beach
-    x, y = take(roads, far) if i < 4 else take(yards, sand)
-    ents.append((T_PED, x, y, random.choice([1, 3, 5, 7, 13, 14, 15, 4]), 1))
-for i in range(4): x, y = take(roads, lambda p: abs(p[0] - 2) + abs(p[1] - 2) >= 9); ents.append((T_GANG, x, y, 2, 2))
-x, y = 4, 2; ents.append((T_PARKED, x, y, 7, 1))                       # a car next to the start
-for i in range(2): x, y = take(roads, far); ents.append((T_PARKED, x, y, random.choice([2, 5, 14, 4, 1]), 1))
-for i in range(3): x, y = take(roads, far); ents.append((T_TRAFFIC, x, y, random.choice([13, 3, 15]), 1))
+    ents.append((T_PED, F_PAVE if i < 4 else F_SAND, random.choice([1, 3, 5, 7, 13, 14, 15, 4]), 1, 0, 0))
+for i in range(4): ents.append((T_GANG, F_PAVE, 2, 2, 0, 0))
+ents.append((T_PARKED, None, 7, 1, START[0] + 4, START[1]))           # a car next to the start
+for i in range(2): ents.append((T_PARKED, F_PAVE, random.choice([2, 5, 14, 4, 1]), 1, 0, 0))
+for i in range(3): ents.append((T_TRAFFIC, F_ROAD, random.choice([13, 3, 15]), 1, 0, 0))
 assert len(ents) == 16                                                # the tests use these numbers: the cases start at 16
 NCASES = 8
 for i in range(NCASES):
-    x, y = take(yards, sand) if i < 2 else take(yards, yard) if i < 6 else take(roads, far)
-    ents.append((T_CASE, x, y, 7, 1))
-for i in range(2): x, y = take(roads, far); ents.append((T_MEDKIT, x, y, 1, 1))
+    ents.append((T_CASE, F_SAND if i < 2 else F_GRASS if i < 5 else F_PAVE, 7, 1, 0, 0))
+for i in range(2): ents.append((T_MEDKIT, F_PAVE, 1, 1, 0, 0))
 BOATENT = len(ents)
-ents.append((T_BOAT, BOAT[0], BOAT[1], 1, 1))                         # the boat: the way out when all cases are collected
-while len(ents) < NENT: ents.append((0, 0, 0, 0, 0))
-spawn = [take(roads, far) for _ in range(16)]
-# each entity and each spawn point must be reachable on foot from the start cell (2, 2)
-seen = {(2, 2)}; todo = [(2, 2)]
-while todo:
-    x, y = todo.pop()
-    for p in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
-        if p not in seen and city[p[1]][p[0]] == 0: seen.add(p); todo.append(p)
-for e in ents:
-    assert e[0] == 0 or (e[1], e[2]) in seen, f"entity {e} cannot be reached"
-assert all(p in seen for p in spawn), "a spawn point cannot be reached"
+ents.append((T_BOAT, None, 1, 1, BOAT[0], BOAT[1]))                   # the boat: the way out when all cases are collected
+while len(ents) < NENT: ents.append((0, 0, 0, 0, 0, 0))
 
 # ---------------------------------------------------------------- the text font
 # An own font (the game does not use the character ROM): 64 glyphs in screen code order, 5 x 7 dots each,
@@ -383,11 +358,13 @@ freq = [0] + [round(440 * 2 ** ((36 + i - 69) / 12) * 16777216 / 985248) for i i
 
 with open(os.path.join(OUT, "data.inc"), "w", newline="\n") as f:
     f.write("; Generated by gen.py. Do not edit.\n")
-    emit(f, "ini_type", [e[0] for e in ents]); emit(f, "ini_x", [e[1] for e in ents]); emit(f, "ini_y", [e[2] for e in ents])
-    emit(f, "ini_col", [e[3] for e in ents]); emit(f, "ini_hp", [e[4] for e in ents])
-    emit(f, "spawnx", [p[0] for p in spawn]); emit(f, "spawny", [p[1] for p in spawn])
+    emit(f, "ini_type", [e[0] for e in ents]); emit(f, "ini_x", [e[4] for e in ents]); emit(f, "ini_y", [e[5] for e in ents])
+    emit(f, "ini_col", [e[2] for e in ents]); emit(f, "ini_hp", [e[3] for e in ents])
+    emit(f, "ini_fl", [e[1] or 0 for e in ents])
     emit(f, "freqlo", [v & 255 for v in freq]); emit(f, "freqhi", [v >> 8 for v in freq])
     emit(f, "durtab", DUR)
+    # the lower edge of the bonnet in the dashboard row: characters 8..14 (the upper n rows are set)
+    emit(f, "dashedge", [7 + max(1, min(7, 1 + round(6 * math.sin(math.pi * (c + 0.5) / 40)))) for c in range(40)])
     f.write("tunetab:\n    .word mus0a, mus0b, mus1a, mus1b\n")
     emit(f, "tempotab", [5, 3])                                       # ticks for a step, minus one: the city, the chase
     emit(f, "mbase", [LEADBASE, 0, BASSBASE])
@@ -401,15 +378,8 @@ with open(os.path.join(OUT, "data.inc"), "w", newline="\n") as f:
 with open(os.path.join(OUT, "defs.inc"), "w", newline="\n") as f:
     f.write("; Generated by gen.py. Do not edit.\n")
     for k, v in SH.items(): f.write(f"SH_{k} = {v}\n")
-    f.write(f"NENT = {NENT}\nNCASES = {NCASES}\nNSHAPES = {len(shapes)}\nBEACH = {BEACH}\nBOATENT = {BOATENT}\n")
+    f.write(f"NENT = {NENT}\nNCASES = {NCASES}\nNSHAPES = {len(shapes)}\nBOATENT = {BOATENT}\n")
+    f.write(f"MAPW = {MAPW}\nMAPH = {MAPH}\nSANDX = {SANDX}\nFAR = {FAR}\nFARLOG = {L(FAR)}\n")
+    f.write(f"F_ROAD = {F_ROAD}\nF_CROSS = {F_CROSS}\nF_PAVE = {F_PAVE}\nF_GRASS = {F_GRASS}\nF_SAND = {F_SAND}\nF_PIER = {F_PIER}\n")
+    f.write(f"STARTX = {START[0]}\nSTARTY = {START[1]}\nBOATX = {BOAT[0]}\nBOATY = {BOAT[1]}\n")
 
-with open(os.path.join(OUT, "city.inc"), "w", newline="\n") as f:
-    f.write("; Generated by gen.py. Do not edit. 32 rows of 32 cells.\n")
-    f.write("citydata:\n")
-    for row in city:
-        f.write("    .byte " + ",".join(str(v) for v in row) + "\n")
-if "-v" in sys.argv:
-    for y, row in enumerate(city):
-        print("".join("@" if any(e[0] and (e[1], e[2]) == (x, y) for e in ents) else "T" if v == 12 else "~" if v == 14 else ".#"[v > 0]
-                      for x, v in enumerate(row)))
-    for i, e in enumerate(ents): print(i, e)

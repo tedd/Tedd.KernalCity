@@ -5,7 +5,7 @@
 ; The goal: collect the eight cases, then escape with the boat at the beach. Crimes give heat: the police come
 ; on foot and by car. The music (two SID voices) changes to a chase tune while there is heat.
 ;
-; Build: ./build.sh (see ../AGENTS.md). It runs gen.py (writes tables.inc, city.inc, data.inc, defs.inc),
+; Build: ./build.sh (see ../AGENTS.md). It runs gen.py (writes tables.inc, data.inc, defs.inc),
 ;        assembles this file and writes the media files to ../release.
 
         .target c64
@@ -15,7 +15,8 @@ SCREEN  = $0400
 COLOR   = $d800
 SPRITES = $3000            ; sprite shapes: pointer $c0 + shape number
 CHARSET = $3800
-MAP     = $a000            ; 32 rows, 256 bytes apart: cell (x, y) at MAP + y*256 + x
+MAP     = $8000            ; MAPH rows, 256 bytes apart: cell (x, y) at MAP + y*256 + x. A free cell has its
+                           ; floor type (F_ROAD ...), a wall has $80 + the building type
 HORIZON = 80
 SPRPTR  = SCREEN+$3f8
 
@@ -29,7 +30,53 @@ T_MEDKIT  = 7
 T_POLCAR  = 8
 T_BOAT    = 9
 W_SEA     = 14             ; wall type of the sea: drawn from the horizon down
-SAND      = 7              ; floor colour of the beach
+W_FAR     = 13             ; the skyline where a ray ends at the distance FAR
+FLOORFAR  = 8              ; changes of the floor are drawn up to this distance (cells)
+
+; ---------------------------------------------------------------------------------------------- variables
+; Arrays without a start value are above the program (the program ends below BSS; build.sh checks the end with
+; the cartridge). The prev* and pf* arrays hold what is on the screen, for each column; the c* arrays hold the
+; result of the ray of each column (see render); the e* arrays are the entities.
+BSS     = $7000
+prevrt  = BSS+0
+pfFs    = BSS+40
+pfR1    = BSS+80
+pfR2    = BSS+120
+pfR3    = BSS+160
+pfTa    = BSS+200
+pfTb    = BSS+240
+prevbt  = BSS+280
+prevbb  = BSS+320
+prevch  = BSS+360
+prevyt  = BSS+400
+prevyb  = BSS+440
+prevcl  = BSS+480
+ctype   = BSS+521
+ccl     = BSS+562
+craw    = BSS+603
+cfl1    = BSS+644
+cfl2    = BSS+684
+cfl3    = BSS+724
+cTa     = BSS+764
+cTb     = BSS+804
+cok     = BSS+844
+zlog    = BSS+884
+scratch = BSS+924
+etype   = BSS+964
+exl     = BSS+996
+exh     = BSS+1028
+eyl     = BSS+1060
+eyh     = BSS+1092
+edir    = BSS+1124
+etim    = BSS+1156
+ehp     = BSS+1188
+ecol    = BSS+1220
+evis    = BSS+1252
+elog    = BSS+1284
+esxl    = BSS+1316
+esxh    = BSS+1348
+eoff    = BSS+1380
+vlist   = BSS+1412         ; the entities in view (32)
 
 ; ---------------------------------------------------------------------------------------------- zero page
 pxs     = $10              ; player x: sub, fraction, cell
@@ -148,7 +195,7 @@ carcol  = $a8
 mvang   = $a9
 tmp3    = $aa
 tmp4    = $ab
-zone    = $ac              ; floor colour of the place of the player: 11 road, 7 sand (the beach)
+zone    = $ac              ; floor type of the cell of the player
 curtune = $ad              ; the tune that plays: 0 the city, 1 the chase, $ff none
 muson   = $ae
 mtick   = $af              ; ticks until the next step of the music
@@ -160,6 +207,39 @@ sswp    = $b9
 mnote   = $ba
 mx      = $bb
 v3m     = $bc              ; what voice 3 does without an effect: 0 nothing, 1 the siren, 2 the engine
+turnt   = $bd              ; ticks since the start of a turn: a turn starts slow, thus the aim can be exact
+rng     = $be              ; state of rand16 (2)
+want    = $c0              ; floor type that a place for an entity must have
+fcur    = $c1              ; floor of the cell that the ray is in
+fn      = $c2              ; number of floor changes along the ray (3 at most)
+fty     = $c3              ; floor types along the ray, nearest first (4)
+fdl     = $c7              ; distances of the changes (3)
+fdh     = $ca
+nR      = $cd              ; screen rows of the changes (3), 0 = none
+nTa     = $d0              ; the four floor types, packed: type 0 + 8 * type 1
+nTb     = $d1              ; type 2 + 8 * type 3
+vbot    = $d2              ; rows 0 .. vbot-1 are the view: 20, or 16 with the dashboard of a car
+fs      = $d3              ; first row of the floor in the column
+fchg    = $d4              ; the wall of the column changed
+gx0     = $d5              ; rectangle of the city generator
+gy0     = $d6
+gw      = $d7
+gh      = $d8
+gbx     = $d9              ; block of the city generator
+gby     = $da
+ewalk   = $db              ; 1: emove does not go onto the road (people stay on the pavement and the crossings)
+lpxf    = $dc              ; place and angle of the view that is on the screen
+lpxc    = $dd
+lpyf    = $de
+lpyc    = $df
+lpa     = $e0
+rdirty  = $e1              ; 1: the view was cleared, each column is drawn again
+noshade = $e2              ; 1: castcol does not draw its column
+rfn     = $e3
+vn      = $e4              ; number of entries in vlist
+splitln = $e5              ; raster line where the status mode starts: below the view, or above the dashboard
+entt    = $e6              ; frames until the player sits in the car entcar
+entcar  = $e7
 
 * = $0801
         .byte $0b,$08,$0a,$00,$9e,$32,$30,$36,$34,$00,$00,$00     ; 10 SYS 2064
@@ -319,7 +399,7 @@ irq:
         sta $d011
         lda #0
         sta $d021
-        lda #$ff
+        lda #$fe                ; the sprites of the entities are behind the text and behind the dashboard
         sta $d01b
         lda #250
         sta $d012
@@ -331,7 +411,7 @@ irq_bottom:
         sta $d021
         lda #0
         sta $d01b
-        lda #210
+        lda splitln
         sta $d012
 irq_tick:
         inc ticks
@@ -521,41 +601,12 @@ go1:    jsr print
 ; ============================================================================================== new game
 gameinit:
         sei
-        ; the map: 32 x 32 into rows of 256
-        lda #<citydata
-        sta cp
-        lda #>citydata
-        sta cp+1
-        lda #>MAP
-        sta mrow+1
-        lda #0
-        sta mrow
-        ldx #32
-maprow: ldy #31
--:      lda (cp),y
-        sta (mrow),y
-        dey
-        bpl -
-        clc
-        lda cp
-        adc #32
-        sta cp
-        bcc +
-        inc cp+1
-+:      inc mrow+1
-        dex
-        bne maprow
-        ; entities
-        ldx #NENT-1
--:      lda ini_type,x
+        jsr mkcity
+        ; entities: type, colour and health from the tables. A place is fixed (ini_x) or the generator finds a
+        ; free cell with the floor type ini_fl.
+        ldx #0
+gi_ent: lda ini_type,x
         sta etype,x
-        lda ini_x,x
-        sta exh,x
-        lda ini_y,x
-        sta eyh,x
-        lda #$80
-        sta exl,x
-        sta eyl,x
         lda ini_col,x
         sta ecol,x
         lda ini_hp,x
@@ -567,37 +618,72 @@ maprow: ldy #31
         sta evis,x
         lda #40
         sta etim,x
-        dex
-        bpl -
+        lda #$80
+        sta exl,x
+        sta eyl,x
+        lda etype,x
+        beq gi_nx
+        lda ini_x,x
+        bne gi_fix
+        lda ini_fl,x
+        sta want
+gi_try: jsr rand16
+        and #$7f
+        cmp #MAPW
+        bcs gi_try
+        sta exh,x
+        tay
+        jsr rand16
+        and #$7f
+        cmp #MAPH
+        bcs gi_try
+        sta eyh,x
+        ora #>MAP
+        sta mrow+1
+        lda (mrow),y
+        cmp want
+        bne gi_try
+        cpy #STARTX+9               ; not next to the start
+        bcs gi_dir
+        lda eyh,x
+        cmp #STARTY+9
+        bcc gi_try
+        bcs gi_dir
+gi_fix: sta exh,x
+        lda ini_y,x
+        sta eyh,x
+gi_dir: lda etype,x
+        cmp #T_TRAFFIC
+        bne gi_nx
+        jsr lanedir
+gi_nx:  inx
+        cpx #NENT
+        beq gi_end
+        jmp gi_ent
+gi_end:
+        lda #$e0                    ; the boat lies at the end of the pier
+        sta exl+BOATENT
         ; screen: sky above the horizon, road below, the status panel
-        ldx #0
--:      lda #0
-        sta SCREEN,x
-        sta SCREEN+200,x
-        lda #64
-        sta SCREEN+400,x
-        sta SCREEN+600,x
-        lda #$e0
+        lda #20
+        sta vbot
+        lda #210
+        sta splitln
+        lda #0
+        sta entt
+        jsr clrview
+        ldx #199
+gi_st:  lda #$e0
         sta SCREEN+800,x
         lda #12
         sta COLOR+800,x
-        inx
-        cpx #200
-        bne -
+        dex
+        cpx #$ff
+        bne gi_st
         ldx #39
--:      lda #10
-        sta prevrt,x
-        sta prevfs,x
-        sta prevbt,x
-        sta prevbb,x
-        lda #0
-        sta prevch,x
-        sta prevyt,x
-        sta prevyb,x
-        lda #11
+gi_s2:  lda #11
         sta COLOR+800,x
         dex
-        bpl -
+        bpl gi_s2
         lda #$c0
         sta txtor
         lda #<hud1
@@ -630,13 +716,14 @@ maprow: ldy #31
         sta $d021          ; sky
         lda #11
         sta $d022          ; road
-        lda #7
-        sta $d023          ; lit windows
+        lda #15
+        sta $d023          ; windows in the light, the pavement
         lda #0
         sta $d024          ; dark windows, mortar
         ; state
-        lda #2
+        lda #STARTX
         sta pxc
+        lda #STARTY
         sta pyc
         lda #$80
         sta pxf
@@ -650,7 +737,7 @@ maprow: ldy #31
         sta heat
         sta heatl
         sta heath
-        sta zone
+        sta ewalk
         sta state
         sta cashb
         sta cashb+1
@@ -666,10 +753,13 @@ maprow: ldy #31
         sta hudt
         sta joyold
         sta keysold
+        sta turnt
         sta nearcar
         sta ncase
         sta compass
         sta shoot
+        lda #F_PAVE
+        sta zone
         lda #100
         sta hp
         lda #NCASES
@@ -684,6 +774,437 @@ maprow: ldy #31
         jsr message
         cli
         rts
+
+; Rows 0-19: sky above the horizon and road below, and the renderer draws each column again.
+clrview:
+        ldx #0
+cv1:    lda #0
+        sta SCREEN,x
+        sta SCREEN+200,x
+        lda #64
+        sta SCREEN+400,x
+        sta SCREEN+600,x
+        inx
+        cpx #200
+        bne cv1
+        ldx #39
+cv2:    lda #10
+        sta prevrt,x
+        sta pfFs,x
+        sta prevbt,x
+        sta prevbb,x
+        lda #0
+        sta prevch,x
+        sta prevyt,x
+        sta prevyb,x
+        sta pfR1,x
+        sta pfR2,x
+        sta pfR3,x
+        sta pfTa,x
+        sta pfTb,x
+        dex
+        bpl cv2
+        lda #1
+        sta rdirty
+        rts
+
+; ============================================================================================== the city
+; The city is made from a seed: the same city in each game. A grid of streets with a pitch of 8 cells: a street
+; is pavement, two lanes, pavement (cells 1-4 of 8), a block is 4 x 4 cells (5-8). Traffic drives on the right:
+; the lane x & 7 = 2 goes south and 3 north, the lane y & 7 = 2 goes west and 3 east. East of column SANDX is
+; the beach, then the sea with a pier for the boat.
+
+; A 16-bit xorshift generator (shifts 7, 9, 8): A = the next number. X and Y are kept.
+rand16: lda rng+1
+        lsr
+        lda rng
+        ror
+        eor rng+1
+        sta rng+1
+        ror
+        eor rng
+        sta rng
+        eor rng+1
+        sta rng+1
+        rts
+
+mkcity: lda #$c6
+        sta rng
+        lda #$4b
+        sta rng+1
+        lda #0
+        sta mrow
+        ; streets, pavements, the beach and the sea
+        ldx #MAPH-1
+mc_row: txa
+        ora #>MAP
+        sta mrow+1
+        txa
+        lsr
+        lsr
+        and #7
+        tay
+        lda coast,y
+        sta tmp4                    ; the first column of the sea in this row
+        txa
+        and #7
+        tay
+        lda cls3,y
+        sta tmp
+        stx tmp2
+        ldy #MAPW-1
+mc_cell:
+        cpy #SANDX
+        bcc mc_city
+        lda #F_SAND
+        cpy tmp4
+        bcc mc_put
+        lda #$80+W_SEA
+        bne mc_put
+mc_city:
+        tya
+        and #7
+        tax
+        lda cls1,x
+        adc tmp                     ; (carry is clear)
+        tax
+        lda cellt,x
+mc_put: sta (mrow),y
+        dey
+        bpl mc_cell
+        ldx tmp2
+        dex
+        bpl mc_row
+        ; the edge of the city: buildings in the north, the south and the west
+        ldy #MAPW-1
+mc_b1:  lda #$8f
+        cpy #SANDX
+        bcs mc_b1a
+        tya
+        lsr
+        lsr
+        and #7
+        clc
+        adc #$82
+mc_b1a: sta MAP,y
+        sta MAP+(MAPH-1)*256,y
+        lda MAP+$100,y              ; the outer pavement has no crossing
+        cmp #F_CROSS
+        bne mc_b1b
+        lda #F_PAVE
+        sta MAP+$100,y
+mc_b1b: lda MAP+(MAPH-2)*256,y
+        cmp #F_CROSS
+        bne mc_b1c
+        lda #F_PAVE
+        sta MAP+(MAPH-2)*256,y
+mc_b1c: dey
+        bpl mc_b1
+        ldx #MAPH-1
+mc_b2:  txa
+        ora #>MAP
+        sta mrow+1
+        txa
+        lsr
+        lsr
+        and #7
+        clc
+        adc #$82
+        ldy #0
+        sta (mrow),y
+        iny
+        jsr mc_nocr
+        ldy #SANDX-1
+        jsr mc_nocr
+        dex
+        bpl mc_b2
+        ; the blocks
+        lda #5
+        sta gby
+mc_by:  lda #5
+        sta gbx
+mc_bx:  jsr block
+        clc
+        lda gbx
+        adc #8
+        sta gbx
+        cmp #SANDX-4
+        bcc mc_bx
+        clc
+        lda gby
+        adc #8
+        sta gby
+        cmp #MAPH-5
+        bcc mc_by
+        ; Some parts of a street between two crossings have a building: a street ends there, and no view is
+        ; long. Each crossing keeps a street in x and a street in y.
+        lda #8
+        sta gby                     ; street n = 8 .. 1 (in x), part gbx = 9 .. 0
+mc_h1:  lda #9
+        sta gbx
+mc_h2:  lda gby
+        asl
+        adc gby
+        adc gbx
+        and #3
+        bne mc_h3
+        lda gbx
+        asl
+        asl
+        asl
+        adc #4
+        sta gx0
+        lda gby
+        asl
+        asl
+        asl
+        adc #1
+        sta gy0
+        lda #6
+        ldx #4
+        jsr mc_seg
+mc_h3:  dec gbx
+        bpl mc_h2
+        dec gby
+        bne mc_h1
+        lda #9
+        sta gbx                     ; street m = 9 .. 1 (in y), part gby = 8 .. 0
+mc_v1:  lda #8
+        sta gby
+mc_v2:  lda gbx
+        asl
+        adc gbx
+        adc gby
+        adc #2
+        and #3
+        bne mc_v3
+        lda gbx
+        asl
+        asl
+        asl
+        adc #1
+        sta gx0
+        lda gby
+        asl
+        asl
+        asl
+        adc #4
+        sta gy0
+        adc #1                      ; not next to a park or a square: each free cell stays connected to a street
+        ora #>MAP
+        sta mrow+1
+        jsr mc_open
+        bcs mc_v3
+        lda mrow+1
+        adc #3
+        sta mrow+1
+        jsr mc_open
+        bcs mc_v3
+        lda #4
+        ldx #6
+        jsr mc_seg
+mc_v3:  dec gby
+        bpl mc_v2
+        dec gbx
+        bne mc_v1
+        ; the beach: palms, two huts, the pier
+        ldx #30
+mc_palm:
+        jsr rand16
+        and #$7e
+        cmp #MAPH-1
+        bcs mc_pn
+        cmp #BOATY
+        beq mc_pn
+        ora #>MAP
+        sta mrow+1
+        jsr rand16
+        and #2
+        clc
+        adc #SANDX+1
+        tay
+        lda (mrow),y
+        cmp #F_SAND
+        bne mc_pn
+        lda #$80+12
+        sta (mrow),y
+mc_pn:  dex
+        bne mc_palm
+        lda #$8f
+        sta MAP+20*256+SANDX+1
+        sta MAP+52*256+SANDX+1
+        ldy #BOATX
+        lda #F_PIER
+mc_pier:
+        sta MAP+BOATY*256,y
+        dey
+        cpy #SANDX+3
+        bcs mc_pier
+        rts
+; Carry set when the cell to the west or to the east of the street part at gx0 (row mrow) is free.
+mc_open:
+        ldy gx0
+        dey
+        lda (mrow),y
+        bpl mo_y
+        tya
+        clc
+        adc #5
+        tay
+        lda (mrow),y
+        bpl mo_y
+        clc
+        rts
+mo_y:   sec
+        rts
+; A part of a street gets a building: pavement at its two ends (A, X = the size with the ends), then the building.
+mc_seg: sta gw
+        stx gh
+        lda #F_PAVE
+        jsr frect
+        lda gw
+        cmp #6
+        bne ms1
+        inc gx0
+        bne ms2
+ms1:    inc gy0
+ms2:    lda #4
+        sta gw
+        sta gh
+        jsr rand16
+        and #15
+        tay
+        lda tmod,y
+        jmp frect
+mc_nocr:
+        lda (mrow),y
+        cmp #F_CROSS
+        bne mc_nc1
+        lda #F_PAVE
+        sta (mrow),y
+mc_nc1: rts
+
+; One block at gbx, gby: a building, two buildings, a building with a small square, a park or a square with a tower.
+block:  lda gbx
+        sta gx0
+        lda gby
+        sta gy0
+        lda #4
+        sta gw
+        sta gh
+        jsr rand16
+        and #15
+        tay
+        lda tmod,y
+        sta tmp3
+        jsr rand16
+        and #15
+        tay
+        lda tmod,y
+        sta tmp4
+        jsr rand16
+        and #15
+        cmp #2
+        bcc bk_park
+        beq bk_plaza
+        pha
+        lda tmp3
+        jsr frect
+        pla
+        cmp #9
+        bcs bk_x
+        cmp #5
+        bcc bk_cut
+        cmp #7
+        bcc bk_v
+        lda #2                      ; two buildings: north and south
+        sta gh
+        lda tmp4
+        jmp frect
+bk_v:   lda #2                      ; west and east
+        sta gw
+        lda tmp4
+        jmp frect
+bk_cut: lda #2                      ; a small square at a corner
+        sta gw
+        sta gh
+        jsr rand16
+        and #2
+        clc
+        adc gx0
+        sta gx0
+        jsr rand16
+        and #2
+        clc
+        adc gy0
+        sta gy0
+        lda #F_PAVE
+        jmp frect
+bk_park:
+        lda #F_GRASS
+        jsr frect
+        lda #$80+12                 ; trees in the middle
+        bne bk_in
+bk_plaza:
+        lda #F_PAVE
+        jsr frect
+        lda #$86                    ; a tower
+bk_in:  inc gx0
+        inc gy0
+        ldx #2
+        stx gw
+        stx gh
+        jmp frect
+bk_x:   rts
+
+; Fills the rectangle gx0, gy0, gw, gh with A.
+frect:  sta tmp
+        lda gy0
+        ora #>MAP
+        sta mrow+1
+        ldx gh
+fr_r:   ldy gx0
+        lda gw
+        sta tmp2
+        lda tmp
+fr_c:   sta (mrow),y
+        iny
+        dec tmp2
+        bne fr_c
+        inc mrow+1
+        dex
+        bne fr_r
+        rts
+
+; Entity X on a lane: its direction is that of the lane.
+lanedir:
+        lda exh,x
+        and #7
+        cmp #2
+        beq ld_s
+        cmp #3
+        beq ld_n
+        lda eyh,x
+        and #7
+        cmp #3
+        beq ld_e
+        lda #2
+        .byte $2c
+ld_e:   lda #0
+        .byte $2c
+ld_s:   lda #1
+        .byte $2c
+ld_n:   lda #3
+        sta edir,x
+        rts
+
+cls1:   .byte 0, 1, 2, 2, 1, 0, 0, 0          ; x & 7 -> 0 block, 1 pavement, 2 lane
+cls3:   .byte 0, 3, 6, 6, 3, 0, 0, 0          ; y & 7 -> the same * 3
+cellt:  .byte $8d, F_PAVE, F_ROAD             ; row of a block
+        .byte F_PAVE, F_PAVE, F_CROSS         ; row of a pavement
+        .byte F_ROAD, F_CROSS, F_ROAD         ; row of a lane
+coast:  .byte 91, 91, 90, 89, 89, 90, 91, 91  ; the first column of the sea, for y / 4 & 7
+tmod:   .byte $82, $83, $84, $85, $86, $87, $88, $89, $8a, $8b, $82, $84, $86, $88, $8a, $85
 
 ; ============================================================================================== control
 readjoy:
@@ -780,17 +1301,16 @@ ct1:    sta msgt
         beq +
         lda #1
 +:      jsr tune
-        ; the beach has sand in place of the road
-        ldx #11
-        lda pxc
-        cmp #BEACH
-        bcc +
-        ldx #SAND
-+:      cpx zone
+        ; the floor under the player
+        ldy pxc
+        lda pyc
+        ora #>MAP
+        sta mrow+1
+        lda (mrow),y
+        cmp zone
         beq zn1
-        stx zone
-        stx $d022
-        cpx #SAND
+        sta zone
+        cmp #F_SAND
         bne zn1
         lda #<msg_beach
         ldy #>msg_beach
@@ -801,7 +1321,10 @@ zn1:    lda joy
         sta keysold
         jsr readjoy
 
-        ; SPACE: into or out of a car
+        lda entt
+        beq ct_sp
+        jmp entering
+ct_sp:  ; SPACE: into or out of a car
         lda keys
         beq nospace
         lda keysold
@@ -830,8 +1353,7 @@ nofire:
 
 onfoot:
         ; turn
-        lda dt
-        asl
+        jsr turnamt
         sta tmp
         lda joy
         and #4
@@ -867,8 +1389,34 @@ back:   lda pa
 domove: sta amount
         jmp moveplayer
 
-walktab: .byte 0, 26, 52, 78, 104, 130, 156
-backtab: .byte 0, 16, 32, 48, 64, 80, 96
+walktab: .byte 0, 18, 36, 54, 72, 90, 108
+backtab: .byte 0, 11, 22, 33, 44, 55, 66
+
+; A = the angle to turn in this frame. The first frame of a turn is one step (1/256 circle), then one step for
+; each tick, and after 12 ticks one and a half.
+turnamt:
+        lda joy
+        and #$0c
+        bne +
+        sta turnt
+        rts
++:      lda turnt
+        bne +
+        inc turnt
+        lda #1
+        rts
++:      cmp #12
+        bcs ta_fast
+        adc dt
+        sta turnt
+        lda dt
+        rts
+ta_fast:
+        lda dt
+        lsr
+        clc
+        adc dt
+        rts
 
 driving:
         ; accelerate, brake
@@ -923,8 +1471,7 @@ dturn:  ; turn only while the car moves
 +:      sta tmp2                ; |speed|
         cmp #6
         bcc dmove
-        lda dt
-        asl
+        jsr turnamt
         sta tmp
         lda joy
         and #4
@@ -1003,7 +1550,7 @@ mpx1:   tay                     ; the cell at the front of the player
         ora #>MAP
         sta mrow+1
         lda (mrow),y
-        bne mpxblock
+        bmi mpxblock
         lda tmp
         sta pxs
         lda tmp2
@@ -1047,7 +1594,7 @@ mpy1:   ora #>MAP
         sta mrow+1
         ldy pxc
         lda (mrow),y
-        bne mpyblock
+        bmi mpyblock
         lda tmp
         sta pys
         lda tmp2
@@ -1077,12 +1624,62 @@ cr2:    lda spd
 ; SPACE was pressed.
 usecar:
         lda incar
-        bne leavecar
-        ldx nearcar
-        bne +
+        beq uc0
+        jmp leavecar
+uc0:    ldx nearcar
+        bne uc1
         rts
-+:      dex
+uc1:    dex                         ; the player goes to the car: 6 frames, then it sits in it
+        stx entcar
+        lda #6
+        sta entt
+        jmp sfx_car
+
+; The player moves half of the way to the car in each frame.
+entering:
+        ldx entcar
         lda etype,x
+        beq en_off                  ; the car is gone
+        dec entt
+        beq en_in
+        sec
+        lda exl,x
+        sbc pxf
+        sta tmp
+        lda exh,x
+        sbc pxc
+        cmp #$80
+        ror
+        ror tmp
+        sta tmp2
+        clc
+        lda pxf
+        adc tmp
+        sta pxf
+        lda pxc
+        adc tmp2
+        sta pxc
+        sec
+        lda eyl,x
+        sbc pyf
+        sta tmp
+        lda eyh,x
+        sbc pyc
+        cmp #$80
+        ror
+        ror tmp
+        sta tmp2
+        clc
+        lda pyf
+        adc tmp
+        sta pyf
+        lda pyc
+        adc tmp2
+        sta pyc
+        rts
+en_off: sta entt
+        rts
+en_in:  lda etype,x
         pha
         lda #0
         sta etype,x
@@ -1099,17 +1696,93 @@ usecar:
         sta pyc
         lda #1
         sta incar
+        jsr dashon
         jsr sfx_car
         pla
         cmp #T_TRAFFIC
-        bne +
-        jsr addheat             ; the car had a driver: that is a crime
+        bne en_own
+        ; the car had a driver: that is a crime. The driver stands in the street (when an entry is free).
+        ldx #NENT-1
+en_d1:  lda etype,x
+        beq en_d2
+        dex
+        cpx #NENT-5
+        bne en_d1
+        beq en_d3
+en_d2:  lda #T_PED
+        sta etype,x
+        lda #1
+        sta ehp,x
+        lda #8
+        sta ecol,x
+        lda pxc
+        sta exh,x
+        lda pyc
+        sta eyh,x
+        lda #$80
+        sta exl,x
+        sta eyl,x
+        lda #0
+        sta evis,x
+en_d3:  jsr addheat
         lda #<msg_jack
         ldy #>msg_jack
         jmp message
-+:      lda #<msg_drive
+en_own: lda #<msg_drive
         ldy #>msg_drive
         jmp message
+
+; The dashboard: rows 16-19 are not part of the view while the player drives. The interrupt starts the text mode
+; above them (splitln), thus all characters and 16 colours are available there.
+dashon: lda #16
+        sta vbot
+        lda #178
+        sta splitln
+        jsr clrview
+        ldx #39
+da1:    lda #$e0                    ; the bonnet, in the colour of the car
+        sta SCREEN+16*40,x
+        lda dashedge,x              ; its lower edge
+        sta SCREEN+17*40,x
+        lda carcol
+        sta COLOR+16*40,x
+        sta COLOR+17*40,x
+        lda #$e0                    ; the panel
+        sta SCREEN+18*40,x
+        sta SCREEN+19*40,x
+        lda #11
+        sta COLOR+18*40,x
+        sta COLOR+19*40,x
+        dex
+        bpl da1
+        lda #$40
+        sta txtor
+        lda #<dash1
+        ldy #>dash1
+        jsr print
+        lda #<dash2
+        ldy #>dash2
+        jsr print
+        ldx #9
+da2:    lda #13
+        sta COLOR+18*40+3,x
+        sta COLOR+18*40+27,x
+        dex
+        bpl da2
+        rts
+dash1:  .byte 18, 3
+        .text " 00 KM/H  "
+        .byte 0
+dash2:  .byte 18, 27
+        .text " GEAR: D  "
+        .byte 0
+dashoff:
+        lda #20
+        sta vbot
+        lda #210
+        sta splitln
+        jmp clrview
+
 leavecar:
         lda spd
         clc
@@ -1142,6 +1815,7 @@ leavecar:
         sta incar
         sta spd
         sta evis,x
+        jsr dashoff
         jsr sfx_car
         ; step out to the side when there is room
         lda pa
@@ -1293,7 +1967,178 @@ lg_far: lda logC,y
 +:
 .endmacro
 
+; Each column keeps the result of its ray: the logarithm of the distance along the ray (craw), the wall (ctype,
+; ccl) and the floor under the ray (cfl1-3 the distances of the changes, cTa and cTb the types). The correction
+; for the column (fishc) is applied when the column is drawn. Thus:
+; - the player turns and stays at its place: the columns move sideways, and only the new columns at the edge
+;   need a ray;
+; - the player moves: a ray for each second column. A column between two rays that hit the same wall is
+;   interpolated; between different walls it is a copy of the nearer one (cok = 0);
+; - the view does not change: the columns with cok = 0 get their ray.
+r_mv:   jmp r_move
 render:
+        lda rdirty
+        bne r_mv
+        lda pxf
+        cmp lpxf
+        bne r_mv
+        lda pxc
+        cmp lpxc
+        bne r_mv
+        lda pyf
+        cmp lpyf
+        bne r_mv
+        lda pyc
+        cmp lpyc
+        bne r_mv
+        sec
+        lda pa
+        sbc lpa
+        beq r_fine
+        sta tmp4                    ; the turn in columns, signed
+        bpl r_t1
+        eor #$ff
+        clc
+        adc #1
+r_t1:   cmp #16
+        bcs r_mv
+        jmp turnview
+r_fine: lda #8                      ; rays for columns that are copies: 8 in a frame at most
+        sta rfn
+        ldx #39
+rf1:    lda cok,x
+        bne rf2
+        stx col
+        jsr castcol
+        ldx col
+        dec rfn
+        beq rf_x
+rf2:    dex
+        bpl rf1
+rf_x:   rts
+
+; The view turned by tmp4 columns.
+turnview:
+        lda pa
+        sta lpa
+        inc noshade
+        lda tmp4
+        bmi tv_left
+        tay                         ; to the right: column c takes the ray of column c + turn
+        ldx #0
+tv_r:   jsr tv_copy
+        inx
+        iny
+        cpy #40
+        bne tv_r
+tv_rc:  stx col
+        jsr castcol
+        ldx col
+        inx
+        cpx #40
+        bne tv_rc
+        beq tv_all
+tv_left:
+        eor #$ff
+        clc
+        adc #1
+        sta tmp4
+        ldx #39
+        sec
+        lda #39
+        sbc tmp4
+        tay
+tv_l:   jsr tv_copy
+        dex
+        dey
+        bpl tv_l
+tv_lc:  stx col
+        jsr castcol
+        ldx col
+        dex
+        bpl tv_lc
+tv_all: dec noshade
+        lda #39
+        sta col
+tv_s:   jsr colshade
+        dec col
+        bpl tv_s
+        rts
+tv_copy:
+        lda craw,y
+        sta craw,x
+        lda cok,y
+        sta cok,x
+tv_cp2: lda ctype,y
+        sta ctype,x
+        lda ccl,y
+        sta ccl,x
+        lda cfl1,y
+        sta cfl1,x
+        lda cfl2,y
+        sta cfl2,x
+        lda cfl3,y
+        sta cfl3,x
+        lda cTa,y
+        sta cTa,x
+        lda cTb,y
+        sta cTb,x
+        rts
+
+; Column X between two columns with a ray.
+derive: lda ctype-1,x
+        cmp ctype+1,x
+        bne dq_copy
+        lda ccl-1,x
+        cmp ccl+1,x
+        bne dq_copy
+        sec
+        lda craw-1,x
+        sbc craw+1,x
+        bcs dq1
+        eor #$ff
+        adc #1
+dq1:    cmp #7
+        bcs dq_copy
+        clc                         ; the same wall: the distance between the two, the floor of the left one
+        lda craw-1,x
+        adc craw+1,x
+        ror
+        sta craw,x
+        lda #1
+        sta cok,x
+        txa
+        tay
+        dey
+        jmp tv_cp2
+dq_copy:
+        lda #0                      ; not the same wall: a copy of the nearer one, for now
+        sta cok,x
+        txa
+        tay
+        dey
+        lda craw-1,x
+        cmp craw+1,x
+        bcc dq2
+        iny
+        iny
+dq2:    lda craw,y
+        sta craw,x
+        jmp tv_cp2
+
+r_move: lda #0
+        sta rdirty
+        sta noshade
+        lda pxf
+        sta lpxf
+        lda pxc
+        sta lpxc
+        lda pyf
+        sta lpyf
+        lda pyc
+        sta lpyc
+        lda pa
+        sta lpa
         ; the four multipliers of this frame
         lda pxf
         sta xn
@@ -1328,52 +2173,25 @@ render:
         sta yp+2
         sta yp+6
 
-        ; pass 1: the even columns and column 39
+        ; a ray for the even columns and for column 39
         lda #39
         sta col
         jsr castcol
         lda #38
         sta col
--:      jsr castcol
+r_p1:   jsr castcol
         dec col
         dec col
-        bpl -
-        ; pass 2: the odd columns. Between two rays that hit the same kind of wall at about the same
-        ; distance the wall is interpolated; else a ray is cast.
+        bpl r_p1
+        ; the odd columns from their neighbours
         lda #37
         sta col
-pass2:  ldx col
-        lda ctype-1,x
-        cmp ctype+1,x
-        bne p2cast
-        lda ccl-1,x
-        cmp ccl+1,x
-        bne p2cast
-        sec
-        lda zlog-1,x
-        sbc zlog+1,x
-        bcs +
-        eor #$ff
-        adc #1
-+:      cmp #7
-        bcs p2cast
-        clc
-        lda zlog-1,x
-        adc zlog+1,x
-        ror
-        sta zlog,x
-        lda ccl-1,x
-        sta ccl,x
-        sta wcl
-        lda ctype-1,x
-        sta ctype,x
-        sta wtype
-        jsr shade
-        jmp p2next
-p2cast: jsr castcol
-p2next: dec col
+r_p2:   ldx col
+        jsr derive
+        jsr colshade
         dec col
-        bpl pass2
+        dec col
+        bpl r_p2
         rts
 
 ; Casts the ray of column col and draws the column.
@@ -1414,61 +2232,164 @@ ydone:
         lda pyc
         ora #>MAP
         sta mrow+1
-
-dda:    lda sxl
-        cmp syl
-        lda sxh
-        sbc syh
-        bcs ddy
-stepx:  iny
-        lda (mrow),y
-        bne hitx
+        lda (mrow),y                ; the floor under the player is the nearest floor of the column
+        sta fcur
+        sta fty
+        lda #0
+        sta fn
+        ; The distances to the next crossing in x and in y get an offset: the addition has a carry when a
+        ; crossing is FAR cells away, and the ray ends there.
         clc
-        lda sxl
-        adc dxl
-        sta sxl
         lda sxh
-        adc dxh
-        sta sxh
-        bcc dda
+        adc #256-FAR
+        bcc bi1
         lda #$ff
         sta sxl
-        sta sxh
-        bne dda
-ddy:
-stepy:  inc mrow+1
-        lda (mrow),y
-        bne hity
+bi1:    sta sxh
         clc
-        lda syl
-        adc dyl
-        sta syl
         lda syh
-        adc dyh
-        sta syh
-        bcc dda
+        adc #256-FAR
+        bcc bi2
         lda #$ff
         sta syl
-        sta syh
-        bne dda
+bi2:    sta syh
+        cmp sxh
+        bcc stepy
+        bne stepx
+        lda syl
+        cmp sxl
+        bcc stepy
+        bcs stepx
 
-hitx:   sta wtype
+; The floor changes at this crossing: the distance and the new type go into the list.
+fchx:   sta fcur
+        ldx sxh
+        cpx #256-FAR+1
+        bcc fcx0
+        cpx #256-FAR+FLOORFAR
+        bcs fcx9                    ; far away the floor is one row: no entry
+        ldx fn
+        cpx #3
+        bcs fcx9
+        sta fty+1,x
+        lda sxl
+        sta fdl,x
+        lda sxh
+        sta fdh,x
+        inc fn
+fcx9:   sec
+        bcs fnx
+fcx0:   ldx fn                      ; nearer than one cell: that is below the view
+        sta fty,x
+        sec
+        bcs fnx
+hitx:   and #$7f
+        sta wtype
         tax
         lda wcol0,x
         sta wcl
         ldx col
         sta ccl,x
+        sec
+        lda sxh
+        sbc #256-FAR
+        tay
         lda sxl
-        ldy sxh
         jmp gotdist
-hity:   sta wtype
+
+; The loop: one step to the nearer crossing. The carry is set at each addition (the tables have distance - 1).
+stepx:  iny
+        lda (mrow),y
+        bmi hitx
+        cmp fcur
+        bne fchx
+fnx:    lda sxl
+        adc dxl
+        sta sxl
+        lda sxh
+        adc dxh
+        bcs farx
+        sta sxh
+        cmp syh
+        bcc stepx
+        bne stepy
+        lda sxl
+        cmp syl
+        bcc stepx
+stepy:  inc mrow+1
+        lda (mrow),y
+        bmi hity
+        cmp fcur
+        bne fchy
+fny:    lda syl
+        adc dyl
+        sta syl
+        lda syh
+        adc dyh
+        bcs fary
+        sta syh
+        cmp sxh
+        bcc stepy
+        bne stepx
+        lda syl
+        cmp sxl
+        bcc stepy
+        bcs stepx
+farx:   lda #$ff                    ; no crossing in x nearer than FAR
+        sta sxl
+        sta sxh
+        cmp syh
+        bne stepy
+        jmp hitfar
+fary:   lda #$ff
+        sta syl
+        sta syh
+        cmp sxh
+        bne stepx
+        jmp hitfar
+hity:   and #$7f
+        sta wtype
         tax
         lda wcol1,x
         sta wcl
         ldx col
         sta ccl,x
+        sec
+        lda syh
+        sbc #256-FAR
+        tay
         lda syl
-        ldy syh
+        jmp gotdist
+fchy:   sta fcur
+        ldx syh
+        cpx #256-FAR+1
+        bcc fcy0
+        cpx #256-FAR+FLOORFAR
+        bcs fcy9
+        ldx fn
+        cpx #3
+        bcs fcy9
+        sta fty+1,x
+        lda syl
+        sta fdl,x
+        lda syh
+        sta fdh,x
+        inc fn
+fcy9:   sec
+        jmp fny
+fcy0:   ldx fn
+        sta fty,x
+        sec
+        jmp fny
+
+hitfar: lda #W_FAR                  ; nothing nearer than FAR: the skyline
+        sta wtype
+        lda wcol0+W_FAR
+        sta wcl
+        ldx col
+        sta ccl,x
+        lda #FARLOG
+        jmp gotlog
 gotdist:                            ; distance: A = low, Y = high
         cpy #0
         beq dnear
@@ -1485,90 +2406,338 @@ dnear:  tay
         lda logA,y
         jmp gotlog
 dfar:   lda logC,y
-gotlog: ldx col
-        sec
-        sbc fishc,x
-        bcs +
-        lda #0
-+:      sta zlog,x
+gotlog: sta tmp2
+        ; the floor: the types after the last change are the last type
+        ldx fn
+        lda fty,x
+gl_t1:  cpx #3
+        bcs gl_t2
+        inx
+        sta fty,x
+        bne gl_t1
+gl_t2:  ldx col
+        lda fty+1
+        asl
+        asl
+        asl
+        ora fty
+        sta cTa,x
+        lda fty+3
+        asl
+        asl
+        asl
+        ora fty+2
+        sta cTb,x
+        lda tmp2
+        sta craw,x
         lda wtype
         sta ctype,x
+        lda #1
+        sta cok,x
+        ; the distance of each change of the floor as a logarithm (1 to 8 cells)
+        lda #0
+        sta cfl1,x
+        sta cfl2,x
+        sta cfl3,x
+        lda fn
+        beq gl_x
+        sec
+        lda fdh
+        sbc #256-FAR
+        tay
+        lda fdl
+        lsr
+        lsr
+        lsr
+        ora hi5,y
+        tay
+        lda logB,y
+        sta cfl1,x
+        lda fn
+        cmp #2
+        bcc gl_x
+        lda fdh+1
+        sbc #256-FAR
+        tay
+        lda fdl+1
+        lsr
+        lsr
+        lsr
+        ora hi5,y
+        tay
+        lda logB,y
+        sta cfl2,x
+        lda fn
+        cmp #3
+        bcc gl_x
+        lda fdh+2
+        sbc #256-FAR
+        tay
+        lda fdl+2
+        lsr
+        lsr
+        lsr
+        ora hi5,y
+        tay
+        lda logB,y
+        sta cfl3,x
+gl_x:   lda noshade
+        beq colshade
+        rts
+
+; Draws column col from the result of its ray.
+colshade:
+        ldx col
+        lda ctype,x
+        sta wtype
+        lda ccl,x
+        sta wcl
+        sec
+        lda craw,x
+        sbc fishc,x
+        bcs cs1
+        lda #0
+cs1:    sta zlog,x
+        lda cfl1,x
+        beq cs2
+        sec
+        sbc fishc,x
+        tay
+        lda frowtab,y
+cs2:    sta nR
+        lda cfl2,x
+        beq cs3
+        sec
+        sbc fishc,x
+        tay
+        lda frowtab,y
+cs3:    sta nR+1
+        lda cfl3,x
+        beq cs4
+        sec
+        sbc fishc,x
+        tay
+        lda frowtab,y
+cs4:    sta nR+2
+        lda cTa,x
+        sta nTa
+        lda cTb,x
+        sta nTb
+        lsr
+        lsr
+        lsr
+        sta fty+3
         ; fall through
 
-; Column col: heights from zlog and wtype, then draw. Colour in wcl.
+; Column col: heights from zlog and wtype, then draw the wall and the floor. Colour in wcl, floor in nR, nTa, nTb, fty.
 shade:  ldx col
         ldy zlog,x
-        lda hhtab,y
         clc
+        lda hhtab,y
         adc #HORIZON
-        sta ybot
-        tya
+        ldx fty+3                   ; the floor at the wall
+        ldy febg,x
+        bne sh1
+        adc #4                      ; this floor has no edge character: the wall ends at a row
+        and #$f8
+sh1:    sta ybot
+        ldx col
+        lda zlog,x
         ldx wtype
         sec
         sbc hlog,x
-        bcs +
+        bcs sh2
         lda #0
-+:      tay
+sh2:    tay
         lda #HORIZON
         sec
         sbc hhtab,y
         cpx #W_SEA
-        bne +
-        lda #HORIZON            ; the sea is flat: from the horizon down to the shore
-+:      sta ytop
+        bne sh3
+        lda #HORIZON                ; the sea is flat: from the horizon down to the shore
+sh3:    sta ytop
         lda wchar,x
         sta wch
         ldx col
-        ; the same column as in the previous frame: nothing to draw
+        lda #0
+        sta fchg
+        ; the same wall as in the previous frame: nothing to draw
+        lda wch
         cmp prevch,x
-        bne +
+        bne sh_draw
         lda ytop
         cmp prevyt,x
-        bne +
+        bne sh_draw
         lda ybot
         cmp prevyb,x
-        bne +
+        bne sh_draw
         lda wcl
         cmp prevcl,x
-        bne +
-        rts
-+:      lda ytop
+        bne sh_draw
+        jsr botrow
+        jmp floor
+sh_draw:
+        lda ytop
         sta prevyt,x
         lda ybot
         sta prevyb,x
+        inc fchg
+        jsr drawcol
         ; fall through
 
+; ---------------------------------------------------------------------------------------------- floor
+; The floor of column X below the wall: the edge of the wall, then up to four parts with different floor types.
+; Only a column whose floor changed is drawn.
+floor:  lda rb
+        ldy pb
+        beq fl1
+        clc
+        adc #1
+fl1:    sta fs
+        lda nR
+        cmp pfR1,x
+        bne fl_new
+        lda nR+1
+        cmp pfR2,x
+        bne fl_new
+        lda nR+2
+        cmp pfR3,x
+        bne fl_new
+        lda nTa
+        cmp pfTa,x
+        bne fl_new
+        lda nTb
+        cmp pfTb,x
+        bne fl_new
+        lda fs
+        cmp pfFs,x
+        beq fl_same
+        bcs fl_less
+        ldy pfFs,x                  ; the wall is shorter: only the rows that it leaves free are drawn
+        sty r1
+        sta pfFs,x
+        jsr fl_edge
+        jmp fl_go
+fl_less:
+        sta pfFs,x                  ; the wall is longer: it covers its part of the floor
+        jmp fl_edge
+fl_same:
+        lda fchg
+        bne fl_edge
+        rts
+fl_new: lda fs
+        sta pfFs,x
+        lda nR
+        sta pfR1,x
+        lda nR+1
+        sta pfR2,x
+        lda nR+2
+        sta pfR3,x
+        lda nTa
+        sta pfTa,x
+        lda nTb
+        sta pfTb,x
+        jsr fl_edge
+        lda vbot
+        sta r1
+fl_go:  lda nTa
+        and #7
+        sta fty
+        lda nTa
+        lsr
+        lsr
+        lsr
+        sta fty+1
+        lda nTb
+        and #7
+        sta fty+2
+        ldy #0
+fl_s:   sty tmp2
+        cpy #3
+        beq fl_last
+        lda nR,y
+        cmp fs
+        bcs fl_s1
+fl_last:
+        lda fs
+fl_s1:  cmp r1
+        bcs fl_s2                   ; no row in this part
+        sta r0
+        ldy tmp2
+        lda fty,y
+        tay
+        sty tmp3
+        lda fco,y
+        beq fl_s3
+        jsr fillcol
+        ldy tmp3
+fl_s3:  lda fch,y
+        jsr fillchar
+        lda r0
+        sta r1
+fl_s2:  ldy tmp2
+        iny
+        cpy #4
+        bne fl_s
+        rts
+; the last row of the wall: its upper part is wall, below is the floor
+fl_edge:
+        lda pb
+        beq fe_x
+        ldy fty+3
+        clc
+        adc febg,y
+        ldy rb
+        jmp putcell
+fe_x:   rts
+
+; Floor types: the character, the colour (0: the character has the colour of a background register) and the
+; character code under the lower edge of a wall (0: none).
+;               road  crossing  pavement  grass   sand    pier
+fch:    .byte   64,   64+23,    128,      192+24, 128+25, 192+18
+fco:    .byte   0,    1,        0,        5,      7,      9
+febg:   .byte   64+7, 64+7,     128+7,    0,      0,      0
+
+; rb, pb: the row and the part of the lower edge of the wall, inside the view.
+botrow: ldy ybot
+        lda ypart,y
+        sta pb
+        lda yrow,y
+        cmp vbot
+        bcc br1
+        lda #0
+        sta pb
+        lda vbot
+br1:    sta rb
+        rts
+
 ; ---------------------------------------------------------------------------------------------- column
-; Draws column X: the wall from pixel row ytop to ybot, character wch, colour wcl.
+; Draws the wall of column X from pixel row ytop to ybot, character wch, colour wcl.
 drawcol:
         ldy ytop
         lda yrow,y
         sta rt
         lda ypart,y
         sta pt
-        ldy ybot
-        lda yrow,y
-        sta rb
-        lda ypart,y
-        sta pb
+        jsr botrow
         ; sky where the wall was
         lda prevrt,x
         cmp rt
-        bcs +
+        bcs dc1
         sta r0
         lda rt
         sta r1
         lda #0
         jsr fillchar
-+:      lda rt
+dc1:    lda rt
         sta prevrt,x
         ; top edge
         lda pt
-        beq +
+        beq dc2
         ldy rt
         jsr putcell             ; A = part = character 1..7
         inc rt
-+:      ; wall body: rows rt .. rb-1. With the same look as in the previous frame only the rows
+dc2:    ; wall body: rows rt .. rb-1. With the same look as in the previous frame only the rows
         ; outside the previous body are written.
         lda rt
         cmp rb
@@ -1581,19 +2750,19 @@ drawcol:
         bne wb_full
         lda prevbt,x
         cmp rb
-        bcc +
+        bcc dc3
         lda rb
-+:      sta r1
+dc3:    sta r1
         lda rt
         cmp r1
-        bcs +
+        bcs dc4
         sta r0
         jsr fillboth
-+:      lda prevbb,x
+dc4:    lda prevbb,x
         cmp rt
-        bcs +
+        bcs dc5
         lda rt
-+:      sta r0
+dc5:    sta r0
         cmp rb
         bcs wb_done
         lda rb
@@ -1611,32 +2780,13 @@ wb_done:
         sta prevbt,x
         lda rb
         cmp rt
-        bcs +
+        bcs dc6
         lda rt
-+:      sta prevbb,x
+dc6:    sta prevbb,x
         lda wch
         sta prevch,x
         lda wcl
         sta prevcl,x
-        ; bottom edge
-        lda pb
-        beq +
-        ldy rb
-        clc
-        adc #71                 ; characters 8..14 on the road colour (64 + 7 + part)
-        jsr putcell
-        inc rb
-+:      ; road where the wall was
-        lda rb
-        cmp prevfs,x
-        bcs +
-        sta r0
-        lda prevfs,x
-        sta r1
-        lda #64
-        jsr fillchar
-+:      lda rb
-        sta prevfs,x
         rts
 
 ; A = character, Y = row, X = column; colour wcl.
@@ -1666,39 +2816,45 @@ fillboth:
 ; A = character, rows r0 .. r1-1 of column X.
 fillchar:
         sta fc_a+1
-        ldy r1
-        lda row3,y
-        sta fc_r+1
-        tay
-        lda #$60
-        sta charseq,y
         ldy r0
         lda row3,y
         sta fc_j+1
+        sta fc_k+1
+        ldy r1
+        cpy #20
+        bcs fc_e                ; to the last row: the sequence ends there
+        lda row3,y
+        tay
+        lda #$60
+        sta charseq,y
 fc_a:   lda #0
 fc_j:   jsr charseq
-fc_r:   ldy #0
         lda #$9d
         sta charseq,y
         rts
+fc_e:   lda fc_a+1
+fc_k:   jmp charseq
 
 fillcol:
         sta fl_a+1
-        ldy r1
-        lda row3,y
-        sta fl_r+1
-        tay
-        lda #$60
-        sta colseq,y
         ldy r0
         lda row3,y
         sta fl_j+1
+        sta fl_k+1
+        ldy r1
+        cpy #20
+        bcs fl_e
+        lda row3,y
+        tay
+        lda #$60
+        sta colseq,y
 fl_a:   lda #0
 fl_j:   jsr colseq
-fl_r:   ldy #0
         lda #$9d
         sta colseq,y
         rts
+fl_e:   lda fl_a+1
+fl_k:   jmp colseq
 
 ; ============================================================================================== entities
 entities:
@@ -1755,7 +2911,33 @@ e1:     lda edyh
 +:      sta adyh
         lda edyl
         sta adyl
-e2:     lda evis,x
+e2:     ; an entity far from the player comes back near the player: the city is never empty
+        lda adxh
+        cmp #18
+        bcs e_far
+        lda adyh
+        cmp #18
+        bcc e_here
+e_far:  ldy etype,x
+        lda recyc,y
+        beq e_here
+        cpx #NENT-4                 ; in the entries of the police only the police come back
+        bcc e_f1
+        cpy #T_POLICE
+        beq e_rs
+        cpy #T_POLCAR
+        beq e_rs
+        bne e_rm
+e_f1:   cpy #T_PARKED
+        bne e_rs
+        cpx #13                     ; a car that the player left is removed
+        bcc e_rs
+e_rm:   lda #0
+        sta etype,x
+        jmp enext
+e_rs:   jsr respawn
+        jmp enext
+e_here: lda evis,x
         sta wasvis
         lda #0
         sta evis,x
@@ -1794,7 +2976,21 @@ enext:  ldx ei
         dex
         bmi +
         jmp eloop
-+:      ; more police while there is heat
++:      ; a car with a driver that was taken: a new one comes (not while the player drives: the car that
+        ; the player leaves needs a free entry)
+        lda incar
+        bne e_pol
+        ldx #15
+ef1:    lda etype,x
+        bne ef2
+        lda #T_TRAFFIC
+        sta etype,x
+        jsr respawn
+        jmp e_pol
+ef2:    dex
+        cpx #13
+        bcs ef1
+e_pol:  ; more police while there is heat
         lda npolice
         cmp heat
         bcs e4
@@ -1843,6 +3039,7 @@ behave: lda etype,x
         lda behtab,y
         pha
         rts
+recyc:  .byte 0, 1, 1, 1, 1, 1, 0, 1, 1, 0      ; by type: people, cars and first aid follow; cases and the boat stay
 behtab: .word b_none-1, b_ped-1, b_gang-1, b_gang-1, b_parked-1, b_traffic-1, b_case-1, b_medkit-1, b_polcar-1, b_boat-1
 
 b_none: rts
@@ -1850,7 +3047,7 @@ b_none: rts
 b_parked:
         lda incar
         bne +
-        lda #$f0
+        lda #$c0
         jsr near
         bcs +
         ldx ei
@@ -1926,12 +3123,20 @@ b_ped:  ; run over by the player's car?
         jsr runover
         bcs +
         rts
-+:      ldx ei
++:      jsr random                  ; now and then a new direction
+        cmp #5
+        bcs bp_k
+        and #3
+        ldx ei
+        sta edir,x
+bp_k:   ldx ei
         ldy dt
         lda pedspd,y
         sta amount
+        inc ewalk                   ; people stay on the pavement and use the crossings
         lda edir,x
         jsr emove
+        dec ewalk
         bcc +
         jsr random
         and #3
@@ -1941,12 +3146,12 @@ b_ped:  ; run over by the player's car?
 pedspd: .byte 0, 5, 10, 15, 20, 25, 30
 
 b_traffic:
-        ; the player on foot is less than one cell away: the driver stops, and the car can be taken
+        ; the player on foot is less than one cell away: the driver stops. Next to the car it can be taken.
         lda incar
         bne bt_go
-        lda adxh
-        ora adyh
-        bne bt_go
+        lda #$c0
+        jsr near
+        bcs bt_go
         ldx ei
         inx
         stx nearcar
@@ -1955,18 +3160,129 @@ bt_go:  ldx ei
         ldy dt
         lda trafspd,y
         sta amount
+        ; fall through
+
+; Entity X drives along its lane by amount (less than 128). At the centre of a cell it chooses a direction that
+; the lanes permit: ahead, right or left.
+drive:  lda edir,x
+        and #1
+        beq dv_x
+        lda eyl,x
+        sta tmp
+        lda eyh,x
+        jmp dv1
+dv_x:   lda exl,x
+        sta tmp
+        lda exh,x
+dv1:    sta tmp2
         lda edir,x
-        jsr emove
-        bcc +
-        jsr random
         and #2
+        bne dv_neg
         clc
-        adc #1                  ; turn right (1) or left (3)
-        ldx ei
-        adc edir,x
+        lda tmp
+        tay
+        adc amount
+        sta tmp
+        bcc dv_p1
+        inc tmp2
+        bcs dv_store
+dv_p1:  cpy #$80
+        bcs dv_store
+        cmp #$80
+        bcc dv_store
+        bcs dv_mid
+dv_neg: sec
+        lda tmp
+        tay
+        sbc amount
+        sta tmp
+        bcs dv_n1
+        dec tmp2
+        bcc dv_store
+dv_n1:  cpy #$81
+        bcc dv_store
+        cmp #$81
+        bcs dv_store
+dv_mid: lda #$80
+        sta tmp
+        jsr dv_store
+        ; choose: start with ahead (mostly), right or left
+        jsr random
+        ldy #0
+        cmp #150
+        bcc dv_c0
+        iny
+        cmp #205
+        bcc dv_c0
+        iny
+dv_c0:  sty tmp4
+        lda #3
+        sta tmp2
+dv_c1:  ldy tmp4
+        lda edir,x
+        clc
+        adc dvturn,y
         and #3
+        sta tmp3
+        jsr laneok
+        bcc dv_take
+        inc tmp4
+        lda tmp4
+        cmp #3
+        bcc dv_c2
+        lda #0
+        sta tmp4
+dv_c2:  dec tmp2
+        bne dv_c1
+        lda edir,x                  ; no way: back
+        eor #2
+        sta tmp3
+dv_take:
+        lda tmp3
         sta edir,x
-+:      rts
+        rts
+dv_store:
+        lda edir,x
+        and #1
+        beq dv_sx
+        lda tmp
+        sta eyl,x
+        lda tmp2
+        sta eyh,x
+        rts
+dv_sx:  lda tmp
+        sta exl,x
+        lda tmp2
+        sta exh,x
+        rts
+dvturn: .byte 0, 1, 3
+; Carry clear: entity X can drive in direction tmp3 from its cell (the lane goes that way and the next cell is road).
+laneok: ldy tmp3
+        tya
+        lsr
+        lda eyh,x
+        bcc lo1
+        lda exh,x
+lo1:    and #7
+        cmp lreq,y
+        bne lo_no
+        clc
+        lda eyh,x
+        adc ddyt,y
+        ora #>MAP
+        sta mrow+1
+        clc
+        lda exh,x
+        adc ddxt,y
+        tay
+        lda (mrow),y
+        cmp #F_CROSS+1
+        rts
+lo_no:  sec
+        rts
+lreq:   .byte 3, 2, 2, 3
+ddxt:   .byte 1, 0, $ff, 0
+ddyt:   .byte 0, 1, 0, $ff
 
 ; A police car: follows the player while there is heat. It rams the car of the player; next to a player on foot
 ; it becomes an officer. Without heat it drives away.
@@ -1975,10 +3291,16 @@ b_polcar:
         lda heat
         bne bp1
         lda wasvis
-        bne bt_go
+        bne bp_go
         ldx ei
         sta etype,x             ; A = 0: not in view, it is removed
         rts
+bp_go:  ldx ei
+        ldy dt
+        lda trafspd,y
+        sta amount
+        lda edir,x
+        jmp emove
 bp1:    lda #$c0
         jsr near
         bcs bp2
@@ -2002,7 +3324,7 @@ bp2:    ldx ei
         sta amount
         jmp chase
 polcspd: .byte 0, 30, 60, 90, 120, 150, 180
-trafspd: .byte 0, 22, 44, 66, 88, 110, 132
+trafspd: .byte 0, 20, 40, 60, 80, 100, 120
 
 b_gang: ldx ei
         lda etype,x
@@ -2155,41 +3477,81 @@ addheat:
         sta heath
         rts
 
-; Puts entity X on a spawn point away from the player.
+; Puts entity X on a free cell 7 to 16 cells away from the player: a car on a lane, all others on a pavement.
 respawn:
-        lda #3
+        lda #F_PAVE
+        ldy etype,x
+        cpy #T_TRAFFIC
+        beq rs_r
+        cpy #T_POLCAR
+        bne rs_w
+rs_r:   lda #F_ROAD
+rs_w:   sta want
+        lda #80
         sta tmp4
-rs1:    jsr random
-        and #15
-        tay
-        lda spawnx,y
+rs1:    dec tmp4
+        beq rs_hp                   ; no place found: the entity stays
+        jsr rand16
+        and #$1f
         sec
-        sbc pxc
+        sbc #16
+        sta tmp
         clc
-        adc #5
-        cmp #11
-        bcs rs2
-        lda spawny,y
+        adc pxc
+        cmp #MAPW
+        bcs rs1
+        sta tmp2
+        jsr rand16
+        and #$1f
         sec
-        sbc pyc
+        sbc #16
+        sta tmp3
         clc
-        adc #5
-        cmp #11
+        lda tmp
+        adc #6
+        cmp #13
         bcs rs2
-        dec tmp4
+        clc
+        lda tmp3
+        adc #6
+        cmp #13
+        bcc rs1
+rs2:    clc
+        lda tmp3
+        adc pyc
+        cmp #MAPH
+        bcs rs1
+        sta tmp3
+        ora #>MAP
+        sta mrow+1
+        ldy tmp2
+        lda (mrow),y
+        cmp want
         bne rs1
-rs2:    lda spawnx,y
+        ldy #NENT-1                 ; not the cell of another entity
+rs_o:   lda etype,y
+        beq rs_o1
+        lda exh,y
+        cmp tmp2
+        bne rs_o1
+        lda eyh,y
+        cmp tmp3
+        beq rs1
+rs_o1:  dey
+        bpl rs_o
+        lda tmp2
         sta exh,x
-        lda spawny,y
+        lda tmp3
         sta eyh,x
         lda #$80
         sta exl,x
         sta eyl,x
-        lda #0
+        jsr lanedir
+rs_hp:  lda #0
         sta evis,x
         lda etype,x
         cmp #T_POLICE
-        beq +
+        beq rs_x
         lda #2
         cmp etype,x
         bne rs3
@@ -2197,7 +3559,7 @@ rs2:    lda spawnx,y
         rts
 rs3:    lda #1
         sta ehp,x
-+:      rts
+rs_x:   rts
 
 ; Moves entity X by amount (1/256 cell) in direction A (0 east, 1 south, 2 west, 3 north).
 ; Carry set when a wall is in the way.
@@ -2239,8 +3601,11 @@ em_ychk:
         sta mrow+1
         ldy exh,x
         lda (mrow),y
+        bmi em_block
+        bne em_y1
+        lda ewalk
         bne em_block
-        lda tmp
+em_y1:  lda tmp
         sta eyl,x
         lda tmp2
         sta eyh,x
@@ -2277,8 +3642,11 @@ em_xchk:
         ora #>MAP
         sta mrow+1
         lda (mrow),y
+        bmi em_block
+        bne em_x1
+        lda ewalk
         bne em_block
-        lda tmp
+em_x1:  lda tmp
         sta exl,x
         lda tmp2
         sta exh,x
@@ -2542,8 +3910,16 @@ sprites:
         sta s_exp
         lda incar
         beq +
-        lda #$c0+SH_WHEEL
-        sta SPRPTR
+        ldx #$c0+SH_WHEEL           ; the wheel turns with the joystick
+        lda joy
+        and #4
+        beq sw1
+        ldx #$c0+SH_WHEELL
+sw1:    lda joy
+        and #8
+        beq sw2
+        ldx #$c0+SH_WHEELR
+sw2:    stx SPRPTR
         lda carcol
         sta $d027
         jmp sp1
@@ -2560,26 +3936,41 @@ sprites:
         sta $d027
 sp1:    lda #1
         sta sprn
-        ; the nearest visible entities, nearest first
+        ; the entities in view
+        ldx #NENT-1
+        ldy #0
+sp_c:   lda evis,x
+        cmp #1
+        bne sp_c1
+        txa
+        sta vlist,y
+        iny
+sp_c1:  dex
+        bpl sp_c
+        sty vn
+        ; the nearest first, while there are sprites
 sp_next:
         lda #255
         sta bestl
         sta besti
-        ldx #NENT-1
-sp_sel: lda evis,x
-        cmp #1
-        bne +
+        ldy vn
+        beq sp_done
+sp_sel: dey
+        bmi sp_got
+        ldx vlist,y
+        bmi sp_sel
         lda elog,x
         cmp bestl
-        bcs +
+        bcs sp_sel
         sta bestl
-        stx besti
-+:      dex
-        bpl sp_sel
-        ldx besti
-        bpl +
-        jmp sp_done
-+:      lda #2
+        sty besti
+        bcc sp_sel
+sp_got: ldy besti
+        bmi sp_done
+        ldx vlist,y
+        lda #$ff
+        sta vlist,y
+        lda #2
         sta evis,x
         stx ei
         jsr drawentity
@@ -2622,16 +4013,6 @@ drawentity:
 +:      jmp de_car
 
 de_person:
-        ; top of the head: a little above the horizon
-        lda tmp3
-        lsr
-        lsr
-        lsr
-        sta tmp
-        sec
-        lda #HORIZON
-        sbc tmp
-        sta spy
         ; walk animation
         lda ticks
         and #8
@@ -2644,7 +4025,23 @@ de_person:
         lda sprn
         cmp #7
         bcs dp_a2
-        lda #22
+        ; the feet on the ground; nearer than the size of the shape allows, the head at its height
+        lda tmp3
+        lsr
+        lsr
+        lsr
+        sta tmp
+        sec
+        lda #HORIZON
+        sbc tmp
+        sta spy
+        clc
+        lda #HORIZON-84
+        adc tmp3
+        cmp spy
+        bcs +
+        sta spy
++:      lda #22
         jsr hittest
         lda #1
         sta spexp
@@ -2663,6 +4060,8 @@ de_person:
         jmp setsprite
 dp_a2:  cmp #153
         bcs dp_b2
+        lda #HORIZON-42
+        jsr feet
         lda #14
         jsr hittest
         lda #1
@@ -2676,6 +4075,8 @@ dp_a2:  cmp #153
         jmp setsprite
 dp_b2:  cmp #165
         bcs dp_a
+        lda #HORIZON-28
+        jsr feet
         lda #10
         jsr hittest
         lda #1
@@ -2689,6 +4090,8 @@ dp_b2:  cmp #165
         jmp setsprite
 dp_a:   cmp #177
         bcs dp_b
+        lda #HORIZON-21
+        jsr feet
         lda #7
         jsr hittest
         lda #0
@@ -2700,7 +4103,9 @@ dp_a:   cmp #177
         adc tmp4
         sta spshape
         jmp setsprite
-dp_b:   lda #6
+dp_b:   lda #HORIZON-14
+        jsr feet
+        lda #6
         jsr hittest
         lda #0
         sta spexp
@@ -2712,6 +4117,13 @@ dp_b:   lda #6
         sta spshape
         jmp setsprite
 
+; The top of a shape with its lower edge on the ground: A = HORIZON - height. Keeps logz in A.
+feet:   clc
+        adc tmp3
+        sta spy
+        lda logz
+        rts
+
 de_car: cmp #T_POLCAR
         bne +
         lda ticks               ; the light of a police car: blue and red in turn
@@ -2720,7 +4132,7 @@ de_car: cmp #T_POLCAR
         lda #2
         sta spcol
 +:      lda logz
-        cmp #145
+        cmp #135
         bcs dc_a2
         lda sprn
         cmp #7
@@ -2768,7 +4180,34 @@ dc_a:   clc
         jmp setsprite
 
 de_pickup:
-        ldy #SH_CASE
+        cmp #T_BOAT
+        bne dk0
+        lda logz                    ; the boat, near: the sails and the hull, two sprites
+        cmp #165
+        bcs db_s
+        lda sprn
+        cmp #7
+        bcs db_s
+        clc
+        lda #HORIZON-84
+        adc tmp3
+        sta spy
+        lda #1
+        sta spexp
+        lda #24
+        sta sphw
+        lda #SH_BOATT
+        sta spshape
+        jsr setsprite
+        clc
+        lda spy
+        adc #42
+        sta spy
+        lda #SH_BOATH
+        sta spshape
+        jmp setsprite
+db_s:   lda #T_BOAT
+dk0:    ldy #SH_CASE
         cmp #T_CASE
         beq dk1
         ldy #SH_MEDKIT
@@ -2985,10 +4424,44 @@ h3:     sta SCREEN+22*40+6,x
         ora #$f0
         sta SCREEN+22*40+37
         ; compass, or the car hint
-        lda nearcar
+        lda incar
+        beq hd_c
+        lda #$40                    ; the dashboard: speed and gear
+        sta txtor
+        lda spd
+        ldy #$44                    ; D
+        cmp #0
+        bpl hd_s1
+        eor #$ff
+        clc
+        adc #1
+        ldy #$52                    ; R
+hd_s1:  sty SCREEN+18*40+34
+        ldx #0
+hd_s2:  cmp #10
+        bcc hd_s3
+        sbc #10
+        inx
+        bne hd_s2
+hd_s3:  ora #$70
+        sta SCREEN+18*40+5
+        txa
+        ora #$70
+        sta SCREEN+18*40+4
+        lda #$c0
+        sta txtor
+hd_c:   ldx nearcar
         beq +
         lda #<hud_car
         ldy #>hud_car
+        dex
+        lda etype,x
+        cmp #T_TRAFFIC
+        bne hd_c1
+        lda #<hud_jack
+        ldy #>hud_jack
+        jmp print
+hd_c1:  lda #<hud_car
         jmp print
 +:      lda compass
         asl
@@ -3022,6 +4495,9 @@ hud_c3: .byte 24, 12
         .byte 0
 hud_car: .byte 24, 12
         .text "SPACE: TAKE THIS CAR    "
+        .byte 0
+hud_jack: .byte 24, 12
+        .text "SPACE: HIJACK THIS CAR  "
         .byte 0
 msg_go: .byte 23, 1
         .text "FIND THE EIGHT CASES."
@@ -3279,41 +4755,11 @@ snd_off:
 ; ============================================================================================== data
 ; Building types 0..15: colour of the faces a ray hits while it moves in x / in y, character, height.
 ; Type 12 is a tree or a palm, 13 the wall around the city, 14 the sea (W_SEA), 15 a beach hut.
-wcol0:  .byte 0, 15, 12, 10,  8, 13, 15,  7,  3, 12, 14, 10,  5, 12, 14, 8
+wcol0:  .byte 0, 15, 12, 10,  8, 13, 15,  7,  3, 12, 14, 10,  5, 14, 14, 8
 wcol1:  .byte 0, 12, 11,  2,  9,  5, 12,  8, 14, 11,  4,  2,  9, 11, 14, 9
-wchar:  .byte 0, 15, 16+128, 18+192, 16+192, 17+128, 19+128, 18+192, 17+192, 16+128, 19+192, 20+192, 21+192, 18+192, 22, 20+128
-hlog:   .byte 0, 0, 44, 28, 44, 65, 79, 28, 44, 65, 44, 28, 0, 44, 0, 0
-
-prevrt: .fill 40, 10
-prevfs: .fill 40, 10
-prevbt: .fill 40, 10
-prevbb: .fill 40, 10
-prevch: .fill 40, 0
-prevyt: .fill 40, 0
-prevyb: .fill 40, 0
-prevcl: .fill 40, 0
-        .byte 0
-ctype:  .fill 40, 0
-        .byte 0
-ccl:    .fill 40, 0
-        .byte 0
-zlog:   .fill 40, 0
-scratch: .fill 40, 0
-
-etype:  .fill NENT, 0
-exl:    .fill NENT, 0
-exh:    .fill NENT, 0
-eyl:    .fill NENT, 0
-eyh:    .fill NENT, 0
-edir:   .fill NENT, 0
-etim:   .fill NENT, 0
-ehp:    .fill NENT, 0
-ecol:   .fill NENT, 0
-evis:   .fill NENT, 0
-elog:   .fill NENT, 0
-esxl:   .fill NENT, 0
-esxh:   .fill NENT, 0
-eoff:   .fill NENT, 0
+wchar:  .byte 0, 15, 16+128, 18+192, 16+192, 17+128, 19+128, 18+192, 17+192, 16+128, 19+192, 20+192, 21+192, 19, 22, 20+128
+; height: 28 * log2(2 * height in cells - 1). 65 is 3 cells, 89 is 5, 109 is 8, 118 is 10.
+hlog:   .byte 0, 65, 79, 65, 89, 98, 118, 65, 89, 109, 79, 65, 28, 86, 0, 0
 
         .assert * < SPRITES, "the code runs into the sprite shapes"
 
@@ -3342,8 +4788,11 @@ chardata:
         .byte 255,195,195,195,195,195,255,255               ; 20 shop window
         .byte 189,255,231,255,126,255,219,255               ; 21 leaves
         .byte $ff,$cf,$33,$fc,$ff,$f9,$66,$9f               ; 22 the sea: waves (hud moves them)
-        .fill 512-23*8, 0
+        .byte $f0,$f0,$f0,$f0,$f0,$f0,$f0,$f0               ; 23 a crossing: stripes
+        .byte $ff,$f7,$ff,$bf,$ff,$fd,$ff,$ef               ; 24 grass
+        .byte $ff,$ff,$fb,$ff,$ff,$df,$ff,$ff               ; 25 sand
+        .fill 512-26*8, 0
 
         .include "data.inc"
         .include "tables.inc"
-        .include "city.inc"
+        .assert * < BSS, "the data runs into the variables"

@@ -97,12 +97,17 @@ Run all commands from the repository root. Set `C64DEV` to the command if it is 
 1. Change `game/kernalcity.asm` (or `game/gen.py` for tables, the city map, sprite shapes and the font).
 2. Test: `game/test.sh game/tests/start.txt`, then look at the pictures in `game/tests/out/`.
 3. Function test: `game/test.sh game/tests/play.txt`. Compare the printed memory values with the expected values
-   in the comments of the script (cash after shooting, the parked car, a car with a driver, the police, the beach,
-   the last case, the boat, death and restart). `game/tests/cart.txt` starts the built cartridge (after step 6).
+   in the comments of the script (cash after shooting, the parked car and its dashboard, a car with a driver, the
+   police, the beach, the last case, the boat, death and restart, the city and the traffic). `game/tests/cart.txt` starts the built cartridge (after step 6).
 4. Speed: `game/test.sh game/tests/profile.txt`. The game shows its frame rate (`FPS`) and stores it at `$97`.
-   The value at this time is `$11` to `$12` (17 to 18). Do not accept a change that makes it lower without a reason.
+   The value at this time is `$0B` to `$0D` (11 to 13) while the player walks or drives. It is higher (to 40) when
+   the player stands or only turns, because `render` then casts only the rays that are necessary. Before the large
+   city with streets and long views the value was 17 to 18. Do not accept a change that makes it lower without a
+   reason.
 5. Automatic check: `game/check.sh` runs the function test and compares the values. Exit code 0 is a pass. The
-   build pipeline runs the same check and stops the deployment if it fails. When you add a function to the game,
+   build pipeline runs the same check and stops the deployment if it fails. The last step of the script writes the
+   map and the entities to `game/tests/out`; `game/tests/city.py` (run by `check.sh`) checks that each free cell
+   of the city can be reached from the start and that the cars with a driver are on the road. When you add a function to the game,
    add a test for it to `game/tests/play.txt` and a line to `game/check.sh`.
 6. Build the media: `game/build.sh "$C64DEV"`. This writes `release/` and `game/cartdata.inc`. The build is
    deterministic: the same source gives the same files.
@@ -127,9 +132,9 @@ From there: change memory, give input, `run`, `screenshot`. `state load` returns
 
 `game/build.sh`:
 
-1. `gen.py` writes `tables.inc` (mathematics tables, unrolled column code), `city.inc` (map), `data.inc` (entities,
-   font, sprite shapes) and `defs.inc` (constants). The generator uses a fixed random seed: the city is the same
-   at each build.
+1. `gen.py` writes `tables.inc` (mathematics tables, unrolled column code), `data.inc` (entities, font, sprite
+   shapes, music) and `defs.inc` (constants). The city is not in a file: the game makes it at its start
+   (`mkcity`) from a fixed seed, thus it is the same in each game.
 2. `file_create` assembles `kernalcity.asm` to `release/kernalcity.prg`.
 3. `mkcart.py` packs the program from `$0810` to its end and writes `cartdata.inc` (the packed bytes and
    `cart_end`). The format is a simple LZ code; it is described at the top of `mkcart.py`.
@@ -137,8 +142,9 @@ From there: change memory, give input, `run`, `screenshot`. `state load` returns
 
 The cartridge is 16K (`$8000-$BFFF`). `cart.asm` unpacks the program to RAM at `$0810` and jumps to it. `mkcart.py`
 prints the packed size and the free bytes, and stops the build if the packed program does not fit. At this time
-the program is 24,418 bytes and the packed program 10,792: **there are about 5,300 bytes left.** The
-program must end below `$8000`, because the cartridge ROM is at `$8000` while the loader unpacks.
+the program is 23,906 bytes and the packed program 12,980: **there are about 3,100 bytes left.** The code must
+end below `$3000` (sprite shapes; about 700 bytes are free) and the data below `$7000` (`BSS`, the variables);
+the source has an `.assert` for each limit.
 
 The GitHub workflow (`.github/workflows/pages.yml`) installs `c64dev` from nuget.org, runs `game/build.sh` and
 `game/check.sh`, then publishes the page with the cartridge of that build. It warns when the committed `release/`
@@ -152,11 +158,11 @@ differs from the build, and it keeps the media files as the artifact `kernalcity
 |---|---|
 | system | `sysinit` (font and characters to `$3800`, sprites to `$3000`, interrupt), `irq` (raster split, clock `ticks`), `random`, `print` |
 | title | `title`, `waitfire`, `gameover` |
-| new game | `gameinit`: the map to `$A000`, entities, status rows |
-| control | `readjoy`, `control`, `onfoot`, `driving`, `moveplayer`, `crash`, `usecar`, `leavecar` |
+| new game | `gameinit`: the city, entities (each finds a place on its floor type), status rows; `clrview`; `rand16` (16-bit xorshift); `mkcity` with `block`, `frect`, `mc_seg`; `lanedir` |
+| control | `readjoy`, `control`, `turnamt`, `onfoot`, `driving`, `moveplayer`, `crash`, `usecar`, `entering`, `dashon`, `dashoff`, `leavecar` |
 | arithmetic | `smul8`, `mul16s8` (tables of squares), `log16` |
-| render | `render` (two passes over the columns), `castcol` (DDA), `shade`, `drawcol`, `fillchar`, `fillcol` |
-| entities | `entities`, `behave` with a jump table (`b_ped`, `b_gang`, `b_parked`, `b_traffic`, `b_case`, `b_medkit`, `b_polcar`, `b_boat`), `runover`, `killed`, `addheat`, `respawn`, `emove`, `hurt`, `addcash`, `project`, `setcompass` |
+| render | `render` (decides which columns need a ray), `turnview`, `derive`, `castcol` (DDA, also finds the changes of the floor), `gotlog`, `colshade`, `shade`, `drawcol` (wall), `floor`, `fillchar`, `fillcol` |
+| entities | `entities`, `behave` with a jump table (`b_ped`, `b_gang`, `b_parked`, `b_traffic`, `b_case`, `b_medkit`, `b_polcar`, `b_boat`), `drive` (lanes), `runover`, `killed`, `addheat`, `respawn`, `emove`, `hurt`, `addcash`, `project`, `setcompass` |
 | sprites | `sprites` (nearest first), `drawentity`, `hittest`, `setsprite` |
 | status | `message`, `hud` |
 | sound | `sfx` with its table (`sfx_gun`, `sfx_shot`, `sfx_pick`, `sfx_hurt`, `sfx_car`), `tune`, `musoff`, `sound` (called by the interrupt: the music player, the effect, the siren, the engine) |
@@ -169,21 +175,46 @@ Memory map:
 
 | Range | Content |
 |---|---|
-| `$0010-$00BB` | Zero page variables (listed with comments at the top of the source) |
-| `$0400`, `$D800` | Screen and colour RAM. Rows 0-21 are the 3D view, rows 22-24 the status display |
+| `$0010-$00E7` | Zero page variables (listed with comments at the top of the source) |
+| `$0400`, `$D800` | Screen and colour RAM. Rows 0-19 are the 3D view (in a car rows 16-19 are the dashboard), rows 20-24 the status display |
 | `$0801-$2FFF` | BASIC line (`SYS 2064`), code from `$0810` |
 | `$3000-$37FF` | Sprite shapes (copied from `spritedata`) |
 | `$3800-$3FFF` | Character set: 0-63 wall and edge characters, 64-127 the font, 192-255 the font inverted |
-| `$4000-` | Tables and data (`tables.inc`, `city.inc`, `data.inc` with the music) |
-| `$A000-$BFFF` | The map in RAM: cell (x, y) at `$A000 + y*256 + x`. 0 is free, other values are wall types |
+| `$4000-$6FFF` | Tables and data (`tables.inc`, `data.inc` with the music) |
+| `$7000-$75FF` | Variables without a start value (`BSS`): what is on the screen (`prev*`, `pf*`), the ray of each column (`c*`), the entities (`e*`). They are constants of the source, not labels: the test scripts use the numbers |
+| `$8000-$CDFF` | The map in RAM, 96 x 78 cells: cell (x, y) at `$8000 + y*256 + x`. A free cell has its floor type (0 road, 1 crossing, 2 pavement, 3 grass, 4 sand, 5 pier); a wall has `$80` + the wall type, thus `bmi` tests for a wall |
 
 `$01` is `$35` during the game: all RAM plus I/O, no ROM. The interrupt vector is the hardware vector `$FFFE`.
 
 Rules that keep the game correct:
 
 - **No ROM.** Do not call KERNAL or BASIC and do not read the character ROM. The web page has no Commodore ROM.
-- **Delta drawing.** `drawcol` writes only cells that changed; the `prev*` arrays hold the previous frame. Code
-  that writes to rows 0-21 in a different way must reset these arrays (see `gameinit`).
+- **Tricks.** All that works on an original Commodore 64 is permitted: undocumented opcodes, sprite
+  multiplexing, timing tricks. None of these is in use at this time.
+- **Delta drawing.** `drawcol` and `floor` write only cells that changed; the `prev*` and `pf*` arrays hold what
+  is on the screen. Code that writes to rows 0-19 in a different way must call `clrview`, which clears the view,
+  resets these arrays and sets `rdirty`.
+- **Rays.** Each column keeps the result of its ray (`craw`, `ctype`, `ccl`, `cfl1-3`, `cTa`, `cTb`). The
+  correction for the column (`fishc`) is applied when the column is drawn (`colshade`). When the player only
+  turns, `turnview` moves these results sideways and casts rays for the new columns only. When the player moves,
+  each second column gets a ray; a column between two rays is interpolated, or is a copy of the nearer one
+  (`cok` = 0) that gets its own ray in a later frame without movement. A ray ends after `FAR` (32) cells at the
+  skyline (`W_FAR`).
+- **The city.** `mkcity` makes it with `rand16` (seed `$4BC6`): streets with a pitch of 8 cells (in each
+  direction: pavement, two lanes, pavement, then a block of 4 x 4 cells). A block is one or two buildings, a
+  building with a small square, a park with trees, or a square with a tower. Some parts of streets get a building,
+  thus the grid is not regular; a part next to a free cell of a block stays, thus each free cell can be reached
+  (`game/tests/city.py` checks it). The floor is drawn by `floor` from the list of changes that the ray found
+  (up to `FLOORFAR` cells, three changes for each column). Background colours: `$D021` sky, `$D022` road,
+  `$D023` pavement, `$D024` black.
+- **Traffic.** Cars drive on the right: the lane with x & 7 = 2 goes south, 3 north; y & 7 = 2 west, 3 east.
+  `drive` chooses ahead, right or left at the centre of a cell. People stay on the pavement and the crossings
+  (`ewalk`). An entity more than 18 cells from the player comes back near the player (`respawn`, table
+  `recyc`), thus the large city is never empty. Cases and the boat stay; a car that the player left is removed when it is far.
+- **The car.** SPACE works only next to a car (`nearcar`, less than 0.75 cell). `entering` moves the player to
+  the car in 6 frames. In the car `vbot` is 16 and the interrupt starts the text mode 4 rows earlier
+  (`splitln`): rows 16-19 are the dashboard (`dashon`; `hud` writes the speed and the gear). The driver of a
+  taken car becomes a citizen in one of the police entries.
 - **Entity tables** (`etype`, `exl/exh`, `eyl/eyh`, `ehp`, ...) have `NENT` (32) entries; type 0 is a free entry.
   Entity numbers are fixed by `gen.py` and the tests use them: people 0-5, gang 6-9, parked cars 10-12, cars with
   a driver 13-15, cases 16-23, medical kits 24-25, the boat 26. The last four entries are for the police only
@@ -192,9 +223,9 @@ Rules that keep the game correct:
   `heat` is not zero the police come (officers `T_POLICE`, cars `T_POLCAR`), the siren sounds and the chase tune
   plays. A police car rams the car of the player; next to a player on foot it becomes an officer, who can be shot. The heat goes down with time. The last case sets the heat to 3 and makes the boat (`b_boat`) the target;
   the game is won at the boat.
-- **The beach** is the map from column `BEACH` (27) to the east. The floor has one colour for the full view
-  (`$D022`): `control` sets it to sand when the player is on the beach (`zone`). The sea is wall type 14
-  (`W_SEA`): `shade` draws it from the horizon down, thus it looks flat. `hud` rotates its character (22).
+- **The beach** is the map from column `SANDX` (85) to the east, with palms, two huts and the pier (row `BOATY`)
+  to the boat. `zone` is the floor type under the player. The sea is wall type 14 (`W_SEA`): `shade` draws it
+  from the horizon down, thus it looks flat. `hud` rotates its character (22).
 - **Sound.** SID voice 1 and 2 play the music, voice 3 has the effects. All sound registers are written by
   `sound` in the interrupt or by `sfx`; `sfx` sets `sfx3` first, which stops the writes of the interrupt to
   voice 3. A tune is two byte streams made by `gen.py` (notation in its comments). The interrupt saves A, X, Y
@@ -264,10 +295,12 @@ GitHub Pages: repository Settings > Pages > Source must be "GitHub Actions".
 
 ## 7. Ideas that are not done
 
-- More speed: the DDA loop (`dda`, `stepx`, `stepy`) and `drawcol` take most of the time.
+- More speed: the DDA loop (`stepx`, `stepy`, `fnx`, `fny`), `gotlog` and the floor take most of the time.
+  Undocumented opcodes are permitted.
 - The 6502 of a 1541 disk drive as a second processor.
 - A third music voice on the title; more tunes; more wall types (all 16 are in use: a type needs 4 bits in the
   tables `wcol0`, `wcol1`, `wchar`, `hlog` only, thus more types are possible with longer tables).
-- A larger city (the map format has room for 32 x 32 only with one-byte cell coordinates).
+- A sprite multiplexer (more than 8 sprites), and sprites that are cut at the corner of a wall.
+- Cars that do not drive through each other; traffic lights.
 - Police cars that find a way around buildings (now they go straight toward the player).
 - A cassette image (`.tap`): the tools do not write it.
