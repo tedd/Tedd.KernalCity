@@ -2085,6 +2085,82 @@ tv_cp2: lda ctype,y
         sta cTb,x
         rts
 
+; Column X between the rays of the columns X - 2 and X + 2. Carry clear: the column is interpolated (cok = 0:
+; it gets its own ray when the view stands still). Carry set: the rays are different, the column needs a ray.
+mid4:   lda ctype-2,x
+        cmp ctype+2,x
+        bne m4_no
+        lda ccl-2,x
+        cmp ccl+2,x
+        bne m4_no
+        lda cTa-2,x
+        cmp cTa+2,x
+        bne m4_no
+        lda cTb-2,x
+        cmp cTb+2,x
+        bne m4_no
+        sec
+        lda craw-2,x
+        sbc craw+2,x
+        bcs m4_1
+        eor #$ff
+        adc #1
+m4_1:   cmp #24
+        bcs m4_no
+        ; the floor: each change is in both rays or in none
+        lda cfl1-2,x
+        beq m4_a0
+        ldy cfl1+2,x
+        beq m4_no
+        clc
+        adc cfl1+2,x
+        ror
+        bne m4_a1
+m4_a0:  ldy cfl1+2,x
+        bne m4_no
+m4_a1:  sta cfl1,x
+        lda cfl2-2,x
+        beq m4_b0
+        ldy cfl2+2,x
+        beq m4_no
+        clc
+        adc cfl2+2,x
+        ror
+        bne m4_b1
+m4_no:  sec
+        rts
+m4_b0:  ldy cfl2+2,x
+        bne m4_no
+m4_b1:  sta cfl2,x
+        lda cfl3-2,x
+        beq m4_c0
+        ldy cfl3+2,x
+        beq m4_no
+        clc
+        adc cfl3+2,x
+        ror
+        bne m4_c1
+m4_c0:  ldy cfl3+2,x
+        bne m4_no
+m4_c1:  sta cfl3,x
+        clc
+        lda craw-2,x
+        adc craw+2,x
+        ror
+        sta craw,x
+        lda ctype-2,x
+        sta ctype,x
+        lda ccl-2,x
+        sta ccl,x
+        lda cTa-2,x
+        sta cTa,x
+        lda cTb-2,x
+        sta cTb,x
+        lda #0
+        sta cok,x
+        clc
+        rts
+
 ; Column X between two columns with a ray.
 derive: lda ctype-1,x
         cmp ctype+1,x
@@ -2173,16 +2249,36 @@ r_move: lda #0
         sta yp+2
         sta yp+6
 
-        ; a ray for the even columns and for column 39
+        ; a ray for each fourth column and for the columns 38 and 39
         lda #39
         sta col
         jsr castcol
         lda #38
         sta col
-r_p1:   jsr castcol
-        dec col
-        dec col
-        bpl r_p1
+        jsr castcol
+        lda #36
+        sta col
+r_p0:   jsr castcol
+        sec
+        lda col
+        sbc #4
+        sta col
+        bcs r_p0
+        ; the columns in the middle: interpolated when the two rays hit the same wall over the same floor,
+        ; else a ray
+        lda #34
+        sta col
+r_p1:   ldx col
+        jsr mid4
+        bcs r_p1c
+        jsr colshade
+        jmp r_p1n
+r_p1c:  jsr castcol
+r_p1n:  sec
+        lda col
+        sbc #4
+        sta col
+        bcs r_p1
         ; the odd columns from their neighbours
         lda #37
         sta col
@@ -2213,19 +2309,23 @@ castcol:
         bmi xneg
         lda #$c8                    ; INY
         sta stepx
+        sta stepx2
         MULSIDE xp, dxl, dxh, sxl, sxh
         jmp xdone
 xneg:   lda #$88                    ; DEY
         sta stepx
+        sta stepx2
         MULSIDE xn, dxl, dxh, sxl, sxh
 xdone:  lda sgny,x
         bmi yneg
         lda #$e6                    ; INC zp
         sta stepy
+        sta stepy2
         MULSIDE yp, dyl, dyh, syl, syh
         jmp ydone
 yneg:   lda #$c6                    ; DEC zp
         sta stepy
+        sta stepy2
         MULSIDE yn, dyl, dyh, syl, syh
 ydone:
         ldy pxc
@@ -2266,19 +2366,24 @@ fchx:   sta fcur
         ldx sxh
         cpx #256-FAR+1
         bcc fcx0
-        cpx #256-FAR+FLOORFAR
-        bcs fcx9                    ; far away the floor is one row: no entry
         ldx fn
-        cpx #3
-        bcs fcx9
         sta fty+1,x
         lda sxl
         sta fdl,x
         lda sxh
+        cmp #256-FAR+FLOORFAR
+        bcs fcx8                    ; far away: this is the last entry, at the largest distance of the list
+        sta fdh,x
+        inx
+        stx fn
+        cpx #3                      ; the list is full: the loop without the floor
+        bcs fcx9
+        sec
+        bcs fnx
+fcx8:   lda #256-FAR+FLOORFAR-1
         sta fdh,x
         inc fn
-fcx9:   sec
-        bcs fnx
+fcx9:   jmp fnx2
 fcx0:   ldx fn                      ; nearer than one cell: that is below the view
         sta fty,x
         sec
@@ -2364,23 +2469,77 @@ fchy:   sta fcur
         ldx syh
         cpx #256-FAR+1
         bcc fcy0
-        cpx #256-FAR+FLOORFAR
-        bcs fcy9
         ldx fn
-        cpx #3
-        bcs fcy9
         sta fty+1,x
         lda syl
         sta fdl,x
         lda syh
+        cmp #256-FAR+FLOORFAR
+        bcs fcy8
+        sta fdh,x
+        inx
+        stx fn
+        cpx #3
+        bcs fcy9
+        sec
+        jmp fny
+fcy8:   lda #256-FAR+FLOORFAR-1
         sta fdh,x
         inc fn
-fcy9:   sec
-        jmp fny
+fcy9:   jmp fny2
 fcy0:   ldx fn
         sta fty,x
         sec
         jmp fny
+
+; The same loop without the floor, for the part of the ray where the floor is not drawn. The carry is not
+; always set here: the distance is too short by 1/256 cell for some steps, which cannot be seen.
+stepx2: iny
+        lda (mrow),y
+        bmi hitx2
+fnx2:   lda sxl
+        adc dxl
+        sta sxl
+        lda sxh
+        adc dxh
+        bcs farx2
+        sta sxh
+        cmp syh
+        bcc stepx2
+        bne stepy2
+        lda sxl
+        cmp syl
+        bcc stepx2
+stepy2: inc mrow+1
+        lda (mrow),y
+        bmi hity2
+fny2:   lda syl
+        adc dyl
+        sta syl
+        lda syh
+        adc dyh
+        bcs fary2
+        sta syh
+        cmp sxh
+        bcc stepy2
+        bne stepx2
+        lda syl
+        cmp sxl
+        bcc stepy2
+        bcs stepx2
+hitx2:  jmp hitx
+hity2:  jmp hity
+farx2:  lda #$ff
+        sta sxl
+        sta sxh
+        cmp syh
+        bne stepy2
+        beq hitfar
+fary2:  lda #$ff
+        sta syl
+        sta syh
+        cmp sxh
+        bne stepx2
 
 hitfar: lda #W_FAR                  ; nothing nearer than FAR: the skyline
         sta wtype
@@ -2410,6 +2569,10 @@ gotlog: sta tmp2
         ; the floor: the types after the last change are the last type
         ldx fn
         lda fty,x
+        cmp #F_CROSS                ; the last floor of the list goes on to the wall. A crossing never does:
+        bne gl_t1                   ; beyond the list it is road
+        lda #F_ROAD
+        sta fty,x
 gl_t1:  cpx #3
         bcs gl_t2
         inx
@@ -2435,13 +2598,13 @@ gl_t2:  ldx col
         lda #1
         sta cok,x
         ; the distance of each change of the floor as a logarithm (1 to 8 cells)
-        lda #0
+        lda fn
+        bne gl_f1
         sta cfl1,x
         sta cfl2,x
         sta cfl3,x
-        lda fn
         beq gl_x
-        sec
+gl_f1:  sec
         lda fdh
         sbc #256-FAR
         tay
@@ -2455,8 +2618,12 @@ gl_t2:  ldx col
         sta cfl1,x
         lda fn
         cmp #2
-        bcc gl_x
-        lda fdh+1
+        bcs gl_f2
+        lda #0
+        sta cfl2,x
+        sta cfl3,x
+        beq gl_x
+gl_f2:  lda fdh+1
         sbc #256-FAR
         tay
         lda fdl+1
@@ -2469,8 +2636,11 @@ gl_t2:  ldx col
         sta cfl2,x
         lda fn
         cmp #3
-        bcc gl_x
-        lda fdh+2
+        bcs gl_f3
+        lda #0
+        sta cfl3,x
+        beq gl_x
+gl_f3:  lda fdh+2
         sbc #256-FAR
         tay
         lda fdl+2
@@ -2499,8 +2669,11 @@ colshade:
         lda #0
 cs1:    sta zlog,x
         lda cfl1,x
-        beq cs2
-        sec
+        bne cs1a
+        sta nR                      ; no change of the floor in this column
+        sta nR+1
+        beq cs4
+cs1a:   sec
         sbc fishc,x
         tay
         lda frowtab,y
@@ -2532,6 +2705,7 @@ cs4:    sta nR+2
 ; Column col: heights from zlog and wtype, then draw the wall and the floor. Colour in wcl, floor in nR, nTa, nTb, fty.
 shade:  ldx col
         ldy zlog,x
+        sty tmp
         clc
         lda hhtab,y
         adc #HORIZON
@@ -2541,8 +2715,7 @@ shade:  ldx col
         adc #4                      ; this floor has no edge character: the wall ends at a row
         and #$f8
 sh1:    sta ybot
-        ldx col
-        lda zlog,x
+        lda tmp
         ldx wtype
         sec
         sbc hlog,x
@@ -2574,7 +2747,16 @@ sh3:    sta ytop
         lda wcl
         cmp prevcl,x
         bne sh_draw
-        jsr botrow
+        ldy ybot                    ; (botrow)
+        lda ypart,y
+        sta pb
+        lda yrow,y
+        cmp vbot
+        bcc sh4
+        lda #0
+        sta pb
+        lda vbot
+sh4:    sta rb
         jmp floor
 sh_draw:
         lda ytop
@@ -2861,15 +3043,43 @@ entities:
         lda #0
         sta npolice
         sta nearcar
+        lda fcount                  ; the far cases are examined in each fourth frame: the nearest case
+        and #3                      ; is found again then
+        bne en_k
         sta ncase
         lda #255
         sta ncdist
-        ldx #NENT-1
+en_k:   ldx #NENT-1
 eloop:  stx ei
-        lda etype,x
-        bne +
-        jmp enext
-+:      ; position relative to the player
+        ldy etype,x
+        bne el_a
+el_sk:  jmp enext
+el_a:   ; An entity more than 12 cells away is examined in each fourth frame only (the police always: they
+        ; come to the player). Cases and the boat all in the same frame, the others in turn.
+        lda slow,y
+        beq el_go
+        sec
+        lda exh,x
+        sbc pxc
+        bcs el_b
+        eor #$ff
+el_b:   cmp #12
+        bcs el_far
+        sec
+        lda eyh,x
+        sbc pyc
+        bcs el_c
+        eor #$ff
+el_c:   cmp #12
+        bcc el_go
+el_far: lda slow,y
+        lsr
+        lda fcount
+        bcs el_d                    ; slow = 1: all in the same frame
+        eor ei
+el_d:   and #3
+        bne el_sk
+el_go:  ; position relative to the player
         sec
         lda exl,x
         sbc pxf
@@ -2941,7 +3151,17 @@ e_here: lda evis,x
         sta wasvis
         lda #0
         sta evis,x
-        jsr behave
+        lda adxh                    ; too far for a sprite: people and cars wait there
+        cmp #11
+        bcs e_frz
+        lda adyh
+        cmp #11
+        bcc e_beh
+e_frz:  ldy etype,x
+        lda frz,y
+        beq e_beh
+        jmp enext
+e_beh:  jsr behave
         ldx ei
         lda etype,x
         beq enext
@@ -2960,17 +3180,39 @@ e_here: lda evis,x
         ; far entities are projected in every second frame only
         ora adxh
         cmp #4
-        bcc +
+        bcc e_oct
         lda fcount
         eor ei
         and #1
-        beq +
+        beq e_oct
         lda wasvis
         beq enext
         lda #1
         sta evis,x
         bne enext
-+:
+e_oct:  ; The direction to the entity as one of 8 sectors of 45 degrees. Only a sector that touches the view
+        ; (with a margin for the width of a sprite) is projected: this saves the multiplications.
+        lda adxh
+        cmp adyh
+        bne e_o1
+        lda adxl
+        cmp adyl
+e_o1:   lda #0
+        rol
+        ldy edyh
+        bpl e_o2
+        ora #2
+e_o2:   ldy edxh
+        bpl e_o3
+        ora #4
+e_o3:   tay
+        sec
+        lda sect32,y
+        sbc pa
+        clc
+        adc #58
+        cmp #84
+        bcs enext
 eprj:   jsr project
 enext:  ldx ei
         dex
@@ -3039,6 +3281,9 @@ behave: lda etype,x
         lda behtab,y
         pha
         rts
+slow:   .byte 0, 2, 2, 0, 2, 2, 1, 2, 0, 1          ; by type, see eloop
+sect32: .byte 32, 0, 192, 224, 64, 96, 160, 128     ; by dx < 0 (4), dy < 0 (2), |dx| >= |dy| (1): the sector * 32
+frz:    .byte 0, 1, 1, 0, 1, 1, 0, 1, 0, 0          ; by type: it stands still while it is too far for a sprite
 recyc:  .byte 0, 1, 1, 1, 1, 1, 0, 1, 1, 0      ; by type: people, cars and first aid follow; cases and the boat stay
 behtab: .word b_none-1, b_ped-1, b_gang-1, b_gang-1, b_parked-1, b_traffic-1, b_case-1, b_medkit-1, b_polcar-1, b_boat-1
 
@@ -4019,7 +4264,7 @@ de_person:
         lsr
         sta tmp4                ; 0 or 4: frame offset
         lda logz
-        cmp #128
+        cmp #121
         bcs dp_a2
         ; big: two sprites
         lda sprn
@@ -4058,7 +4303,7 @@ de_person:
         sta spy
         inc spshape
         jmp setsprite
-dp_a2:  cmp #153
+dp_a2:  cmp #147
         bcs dp_b2
         lda #HORIZON-42
         jsr feet
@@ -4073,7 +4318,7 @@ dp_a2:  cmp #153
         adc tmp4
         sta spshape
         jmp setsprite
-dp_b2:  cmp #165
+dp_b2:  cmp #161
         bcs dp_a
         lda #HORIZON-28
         jsr feet
@@ -4088,7 +4333,7 @@ dp_b2:  cmp #165
         adc tmp4
         sta spshape
         jmp setsprite
-dp_a:   cmp #177
+dp_a:   cmp #175
         bcs dp_b
         lda #HORIZON-21
         jsr feet
@@ -4132,51 +4377,69 @@ de_car: cmp #T_POLCAR
         lda #2
         sta spcol
 +:      lda logz
-        cmp #135
-        bcs dc_a2
+        cmp #121
+        bcs dc_b
         lda sprn
-        cmp #7
-        bcs dc_a2
-        ; big: two sprites side by side, on the ground
+        cmp #5
+        bcs dc_b
+        ; near: four sprites, on the ground
+        clc
+        lda #HORIZON-84
+        adc tmp3
+        sta spy
+        lda #1
+        sta spexp
+        lda #48
+        sta sphw
+        lda #SH_CARB
+        sta spshape
+        jsr setsprite
+        lda #0
+        sta sphw                ; the right half: from the centre
+        lda #SH_CARB+1
+        sta spshape
+        jsr setsprite
+        clc
+        lda spy
+        adc #42
+        sta spy
+        lda #SH_CARB+3
+        sta spshape
+        jsr setsprite
+        lda #48
+        sta sphw
+        lda #SH_CARB+2
+        sta spshape
+        jmp setsprite
+dc_b:   lda logz
+        cmp #147
+        bcs dc_c
         clc
         lda #HORIZON-42
         adc tmp3
         sta spy
         lda #1
         sta spexp
-        lda #0
-        sta sphw
-        lda #SH_CAR+1
-        sta spshape
-        jsr setsprite           ; right half: from the centre
-        lda #48
+        lda #24
         sta sphw
         lda #SH_CAR
         sta spshape
         jmp setsprite
-dc_a2:  cmp #173
-        bcs dc_a
+dc_c:   ldy #SH_CAR
+        ldx #HORIZON-21
+        cmp #174
+        bcc dc_d
+        iny
+        ldx #HORIZON-10
+dc_d:   sty spshape
         clc
-        lda #HORIZON-20
-        adc tmp3
-        sta spy
-        lda #1
-        sta spexp
-        lda #24
-        sta sphw
-        lda #SH_CAR+2
-        sta spshape
-        jmp setsprite
-dc_a:   clc
-        lda #HORIZON-10
+        txa
         adc tmp3
         sta spy
         lda #0
         sta spexp
         lda #12
         sta sphw
-        lda #SH_CAR+2
-        sta spshape
         jmp setsprite
 
 de_pickup:

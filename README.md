@@ -71,7 +71,7 @@ The game has its own font and uses no ROM routine, thus it needs no KERNAL, BASI
 - In a car the raster interrupt starts the text mode four rows earlier: these rows are the dashboard.
 - Sound: a music player in the interrupt with two SID voices; the third voice has the effects, the siren and the
   engine.
-- Speed: 11 to 13 game frames per second on a PAL machine while the player moves, more when the view stands still.
+- Speed: 13 to 15 game frames per second on a PAL machine while the player moves, more when the view stands still.
 
 ## How it was made
 

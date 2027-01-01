@@ -107,11 +107,17 @@ def person(frame):
     return g
 
 def car():
-    g = blank(24, 21)
-    rect(g, 6, 1, 17, 2, 'a'); rect(g, 5, 3, 18, 8, 'a'); rect(g, 6, 4, 17, 7, 'k'); rect(g, 11, 4, 12, 7, 'a')
-    rect(g, 2, 9, 21, 16, 'a'); rect(g, 2, 10, 4, 12, 's'); rect(g, 19, 10, 21, 12, 's')
-    rect(g, 9, 12, 14, 14, 'k'); rect(g, 10, 13, 13, 13, 's')
-    rect(g, 1, 15, 22, 16, 'k'); rect(g, 3, 17, 6, 20, 'k'); rect(g, 17, 17, 20, 20, 'k')
+    """A car from behind, 24 x 42: the near car is four sprites. The smaller sizes are reductions of it."""
+    g = blank(24, 42)
+    rect(g, 6, 6, 17, 7, 'a')                                         # roof
+    rect(g, 4, 8, 19, 17, 'a'); rect(g, 6, 9, 17, 16, 'k')            # cabin, rear window
+    rect(g, 11, 9, 12, 16, 'a')
+    rect(g, 1, 18, 22, 31, 'a')                                       # body
+    rect(g, 2, 20, 5, 24, 's'); rect(g, 18, 20, 21, 24, 's')          # tail lights
+    rect(g, 9, 24, 14, 28, 'k'); rect(g, 10, 25, 13, 27, 's')         # number plate
+    rect(g, 1, 19, 22, 19, 'k')
+    rect(g, 0, 32, 23, 35, 'k')                                       # bumper
+    rect(g, 2, 36, 6, 41, 'k'); rect(g, 17, 36, 21, 41, 'k')          # wheels
     return g
 
 def scale(g, w, h, outw=12, outh=21, bottom=False):
@@ -175,7 +181,7 @@ for fr in (0, 1):
     p = person(fr)
     shapes += [p[:21], p[21:], scale(p, 6, 21), scale(p, 4, 14)]      # big top, big bottom, A, B
 c = car()
-shapes += [[r[:12] for r in c], [r[12:] for r in c], scale(c, 12, 10)]
+shapes += [scale(c, 12, 21), scale(c, 6, 10), scale(c, 6, 10)]    # CAR: half size, quarter size, (spare)
 def boat():
     g = blank(12, 21)
     rect(g, 5, 1, 5, 15, 'k')                                         # mast
@@ -207,8 +213,9 @@ def boat_hull():
     return g
 
 shapes += [case(), medkit(), boat(), wheel(-35), wheel(35), boat_top(), boat_hull()]
+shapes += [[r[:12] for r in c[:21]], [r[12:] for r in c[:21]], [r[:12] for r in c[21:]], [r[12:] for r in c[21:]]]   # CARB
 SH = dict(GUN=0, GUNFIRE=1, WHEEL=2, PERSON=3, CAR=11, CASE=14, MEDKIT=15, BOAT=16, WHEELL=17, WHEELR=18,
-          BOATT=19, BOATH=20)
+          BOATT=19, BOATH=20, CARB=21)
 
 # ------------------------------------------------------------------------------------------------------------
 # Entities

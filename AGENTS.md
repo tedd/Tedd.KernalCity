@@ -100,7 +100,8 @@ Run all commands from the repository root. Set `C64DEV` to the command if it is 
    in the comments of the script (cash after shooting, the parked car and its dashboard, a car with a driver, the
    police, the beach, the last case, the boat, death and restart, the city and the traffic). `game/tests/cart.txt` starts the built cartridge (after step 6).
 4. Speed: `game/test.sh game/tests/profile.txt`. The game shows its frame rate (`FPS`) and stores it at `$97`.
-   The value at this time is `$0B` to `$0D` (11 to 13) while the player walks or drives. It is higher (to 40) when
+   The value at this time is `$0D` to `$0F` (13 to 15) while the player walks or drives (`profile.txt` gives `$0D`;
+   the mean of its 300 frames is 14.0). It is higher (to 40) when
    the player stands or only turns, because `render` then casts only the rays that are necessary. Before the large
    city with streets and long views the value was 17 to 18. Do not accept a change that makes it lower without a
    reason.
@@ -142,8 +143,9 @@ From there: change memory, give input, `run`, `screenshot`. `state load` returns
 
 The cartridge is 16K (`$8000-$BFFF`). `cart.asm` unpacks the program to RAM at `$0810` and jumps to it. `mkcart.py`
 prints the packed size and the free bytes, and stops the build if the packed program does not fit. At this time
-the program is 23,906 bytes and the packed program 12,980: **there are about 3,100 bytes left.** The code must
-end below `$3000` (sprite shapes; about 700 bytes are free) and the data below `$7000` (`BSS`, the variables);
+the program is 24,162 bytes and the packed program 13,512: **there are about 2,600 bytes left.** The code must
+end below `$3000` (sprite shapes; about 165 bytes are free: move data tables that are in the code part to the
+data part when more room is necessary) and the data below `$7000` (`BSS`, the variables);
 the source has an `.assert` for each limit.
 
 The GitHub workflow (`.github/workflows/pages.yml`) installs `c64dev` from nuget.org, runs `game/build.sh` and
@@ -161,7 +163,7 @@ differs from the build, and it keeps the media files as the artifact `kernalcity
 | new game | `gameinit`: the city, entities (each finds a place on its floor type), status rows; `clrview`; `rand16` (16-bit xorshift); `mkcity` with `block`, `frect`, `mc_seg`; `lanedir` |
 | control | `readjoy`, `control`, `turnamt`, `onfoot`, `driving`, `moveplayer`, `crash`, `usecar`, `entering`, `dashon`, `dashoff`, `leavecar` |
 | arithmetic | `smul8`, `mul16s8` (tables of squares), `log16` |
-| render | `render` (decides which columns need a ray), `turnview`, `derive`, `castcol` (DDA, also finds the changes of the floor), `gotlog`, `colshade`, `shade`, `drawcol` (wall), `floor`, `fillchar`, `fillcol` |
+| render | `render` (decides which columns need a ray), `turnview`, `mid4`, `derive`, `castcol` (DDA, also finds the changes of the floor), `gotlog`, `colshade`, `shade`, `drawcol` (wall), `floor`, `fillchar`, `fillcol` |
 | entities | `entities`, `behave` with a jump table (`b_ped`, `b_gang`, `b_parked`, `b_traffic`, `b_case`, `b_medkit`, `b_polcar`, `b_boat`), `drive` (lanes), `runover`, `killed`, `addheat`, `respawn`, `emove`, `hurt`, `addcash`, `project`, `setcompass` |
 | sprites | `sprites` (nearest first), `drawentity`, `hittest`, `setsprite` |
 | status | `message`, `hud` |
@@ -197,8 +199,11 @@ Rules that keep the game correct:
 - **Rays.** Each column keeps the result of its ray (`craw`, `ctype`, `ccl`, `cfl1-3`, `cTa`, `cTb`). The
   correction for the column (`fishc`) is applied when the column is drawn (`colshade`). When the player only
   turns, `turnview` moves these results sideways and casts rays for the new columns only. When the player moves,
-  each second column gets a ray; a column between two rays is interpolated, or is a copy of the nearer one
-  (`cok` = 0) that gets its own ray in a later frame without movement. A ray ends after `FAR` (32) cells at the
+  each fourth column gets a ray. A column in the middle of two rays that hit the same wall over the same floor is
+  interpolated (`mid4`, `cok` = 0), else it gets a ray. An odd column is interpolated (`derive`), or is a copy of
+  the nearer neighbour (`cok` = 0). A column with `cok` = 0 gets its own ray in a later frame without movement.
+  The DDA has two loops: `stepx`/`stepy` look for changes of the floor; `stepx2`/`stepy2` do not, and are used
+  after the third change or beyond `FLOORFAR`. A ray ends after `FAR` (32) cells at the
   skyline (`W_FAR`).
 - **The city.** `mkcity` makes it with `rand16` (seed `$4BC6`): streets with a pitch of 8 cells (in each
   direction: pavement, two lanes, pavement, then a block of 4 x 4 cells). A block is one or two buildings, a
@@ -210,7 +215,14 @@ Rules that keep the game correct:
 - **Traffic.** Cars drive on the right: the lane with x & 7 = 2 goes south, 3 north; y & 7 = 2 west, 3 east.
   `drive` chooses ahead, right or left at the centre of a cell. People stay on the pavement and the crossings
   (`ewalk`). An entity more than 18 cells from the player comes back near the player (`respawn`, table
-  `recyc`), thus the large city is never empty. Cases and the boat stay; a car that the player left is removed when it is far.
+  `recyc`), thus the large city is never empty. To save time, an entity more than 12 cells away is examined in
+  each fourth frame only (table `slow`; the police always), people and cars more than 11 cells away do not move
+  (`frz`), and `project` is called only for an entity in a sector of 45 degrees that touches the view
+  (`sect32`). Cases and the boat stay; a car that the player left is removed when it is far.
+- **Sprite sizes.** `drawentity` chooses the size of a person and of a car at the same distances (`logz` 121,
+  147): 84, 42 and smaller pixel heights, thus a person and a car next to each other have the same scale. The
+  near car is four sprites (`SH_CARB`), the near person two. A crossing is never the last floor of a column:
+  beyond the list of floor changes `gotlog` draws road, else the stripes would go on to the wall.
 - **The car.** SPACE works only next to a car (`nearcar`, less than 0.75 cell). `entering` moves the player to
   the car in 6 frames. In the car `vbot` is 16 and the interrupt starts the text mode 4 rows earlier
   (`splitln`): rows 16-19 are the dashboard (`dashon`; `hud` writes the speed and the gear). The driver of a
@@ -295,8 +307,10 @@ GitHub Pages: repository Settings > Pages > Source must be "GitHub Actions".
 
 ## 7. Ideas that are not done
 
-- More speed: the DDA loop (`stepx`, `stepy`, `fnx`, `fny`), `gotlog` and the floor take most of the time.
-  Undocumented opcodes are permitted.
+- More speed. A frame with movement costs about 63,000 cycles: one third for the rays (20 in a frame, each about
+  1,100 cycles), one third for the 40 columns (about 500 cycles each, also when nothing changes on the screen),
+  the rest for entities, sprites and sound. No undocumented opcode is in use: no hot loop was found where one
+  saves cycles.
 - The 6502 of a 1541 disk drive as a second processor.
 - A third music voice on the title; more tunes; more wall types (all 16 are in use: a type needs 4 bits in the
   tables `wcol0`, `wcol1`, `wchar`, `hlog` only, thus more types are possible with longer tables).
