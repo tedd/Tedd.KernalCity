@@ -137,7 +137,7 @@ From there: change memory, give input, `run`, `screenshot`. `state load` returns
 
 The cartridge is 16K (`$8000-$BFFF`). `cart.asm` unpacks the program to RAM at `$0810` and jumps to it. `mkcart.py`
 prints the packed size and the free bytes, and stops the build if the packed program does not fit. At this time
-the program is 24,418 bytes and the packed program 10,756: **there are about 5,400 bytes left.** The
+the program is 24,418 bytes and the packed program 10,792: **there are about 5,300 bytes left.** The
 program must end below `$8000`, because the cartridge ROM is at `$8000` while the loader unpacks.
 
 The GitHub workflow (`.github/workflows/pages.yml`) installs `c64dev` from nuget.org, runs `game/build.sh` and
@@ -190,7 +190,7 @@ Rules that keep the game correct:
   (`e3` in `entities`); `leavecar` uses the others, thus the car that the player leaves always has an entry.
 - **Game rules.** Crimes (a citizen or an officer is hit, a car with a driver is taken) call `addheat`. While
   `heat` is not zero the police come (officers `T_POLICE`, cars `T_POLCAR`), the siren sounds and the chase tune
-  plays. The heat goes down with time. The last case sets the heat to 3 and makes the boat (`b_boat`) the target;
+  plays. A police car rams the car of the player; next to a player on foot it becomes an officer, who can be shot. The heat goes down with time. The last case sets the heat to 3 and makes the boat (`b_boat`) the target;
   the game is won at the boat.
 - **The beach** is the map from column `BEACH` (27) to the east. The floor has one colour for the full view
   (`$D022`): `control` sets it to sand when the player is on the beach (`zone`). The sea is wall type 14

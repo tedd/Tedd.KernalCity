@@ -14,7 +14,7 @@ Eight cases of cash are hidden in a city of 32 x 32 cells and on its beach. Coll
 boat at the beach. Gang members shoot at you. Parked cars can be taken, and also cars with a driver: they stop
 when you stand near them. A car is fast and it runs over enemies, but a collision with a wall costs health.
 If you hit a citizen or take a car with a driver, the police come ("heat"): officers on foot who shoot, and
-police cars that follow and ram you. The heat goes down with time. The last case gives heat 3: the way to the
+police cars that follow you and ram your car. The heat goes down with time. The last case gives heat 3: the way to the
 boat is a chase. Medical kits give health back. The bottom line of the status display tells where the next goal
 is. The music has two tunes: one for the city and one for the chase.
 

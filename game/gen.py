@@ -247,6 +247,15 @@ BOATENT = len(ents)
 ents.append((T_BOAT, BOAT[0], BOAT[1], 1, 1))                         # the boat: the way out when all cases are collected
 while len(ents) < NENT: ents.append((0, 0, 0, 0, 0))
 spawn = [take(roads, far) for _ in range(16)]
+# each entity and each spawn point must be reachable on foot from the start cell (2, 2)
+seen = {(2, 2)}; todo = [(2, 2)]
+while todo:
+    x, y = todo.pop()
+    for p in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+        if p not in seen and city[p[1]][p[0]] == 0: seen.add(p); todo.append(p)
+for e in ents:
+    assert e[0] == 0 or (e[1], e[2]) in seen, f"entity {e} cannot be reached"
+assert all(p in seen for p in spawn), "a spawn point cannot be reached"
 
 # ---------------------------------------------------------------- the text font
 # An own font (the game does not use the character ROM): 64 glyphs in screen code order, 5 x 7 dots each,

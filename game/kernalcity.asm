@@ -159,6 +159,7 @@ sfreq   = $b8              ; effect on voice 3: frequency (high byte) and its ch
 sswp    = $b9
 mnote   = $ba
 mx      = $bb
+v3m     = $bc              ; what voice 3 does without an effect: 0 nothing, 1 the siren, 2 the engine
 
 * = $0801
         .byte $0b,$08,$0a,$00,$9e,$32,$30,$36,$34,$00,$00,$00     ; 10 SYS 2064
@@ -1967,7 +1968,8 @@ bt_go:  ldx ei
         sta edir,x
 +:      rts
 
-; A police car: follows the player while there is heat and rams. Without heat it drives away.
+; A police car: follows the player while there is heat. It rams the car of the player; next to a player on foot
+; it becomes an officer. Without heat it drives away.
 b_polcar:
         inc npolice
         lda heat
@@ -1980,7 +1982,15 @@ b_polcar:
 bp1:    lda #$c0
         jsr near
         bcs bp2
-        lda hurtcd
+        lda incar
+        bne bp3
+        ldx ei                  ; the player is on foot: the officer gets out, the car is gone
+        lda #T_POLICE
+        sta etype,x
+        lda #3
+        sta ehp,x
+        rts
+bp3:    lda hurtcd
         bne +
         lda #6
         jsr hurt
@@ -3069,6 +3079,7 @@ sfx_car:
 sfx:    lda sfxlen-1,x
         sta sfx3                ; first: from now the interrupt does not write the siren or the engine
         lda #0
+        sta v3m
         sta $d412
         lda sfxad-1,x
         sta $d413
@@ -3210,26 +3221,28 @@ snd1:   lda sfx3
         sta $d40f
         rts
 snd_idle:
+        ldy #0
         lda ingame
-        beq snd_off
+        beq sn3
         lda state
-        bne snd_off
+        bne sn3
+        ldy #2
         lda heat
-        beq snd_eng
-        lda ticks
-        bmi snd_eng
-        and #$10                ; the siren: two tones, 2.5 s on and 2.5 s off
-        beq sn1
-        lda #$0b
-sn1:    clc
-        adc #$1f
-        sta $d40f
-        lda #$70
-        ldx #$11
-        bne snd_set
-snd_eng:
-        lda incar
-        beq snd_off
+        beq sn0
+        lda ticks               ; the siren: 2.5 s on and 2.5 s off
+        bmi sn0
+        dey
+        bne sn3
+sn0:    lda incar
+        bne sn3
+        ldy #0
+sn3:    cpy v3m
+        beq sn4
+        sty v3m                 ; a change: the gate is off for one tick, thus the envelope starts again
+        ldy #0
+sn4:    dey
+        bmi snd_off
+        beq snd_sir
         lda spd                 ; the engine: the pitch follows the speed
         bpl sn2
         eor #$ff
@@ -3241,6 +3254,17 @@ sn2:    lsr
         sta $d40f
         lda #$60
         ldx #$21
+        bne snd_set
+snd_sir:
+        lda ticks               ; two tones
+        and #$10
+        beq sn1
+        lda #$0b
+sn1:    clc
+        adc #$1f
+        sta $d40f
+        lda #$70
+        ldx #$11
 snd_set:
         sta $d414
         lda #0

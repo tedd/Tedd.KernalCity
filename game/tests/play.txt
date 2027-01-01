@@ -54,7 +54,8 @@ screenshot {}
 run {"frames":200}
 mem_read {"address":"$91","length":1}
 mem_read {"address":"$ad","length":1}
-# --- 4. a police car (entity 31) in front of the player, heat 2. Expected after the contact: hp lower than 64.
+# --- 4. a police car (entity 31) in front of the player, heat 2. It comes to the player, who is on foot: the
+# officer gets out. Expected: the type of entity 31 is 03 (officer).
 state {"action":"load","name":"start"}
 mem_write {"address":"$5c","hex":"02"}
 mem_write {"address":"etype+31","hex":"08"}
@@ -65,8 +66,8 @@ mem_write {"address":"eyh+31","hex":"02"}
 mem_write {"address":"eyl+31","hex":"80"}
 run {"frames":25}
 screenshot {}
-run {"frames":120}
-mem_read {"address":"$5b","length":1}
+run {"frames":60}
+mem_read {"address":"etype+31","length":1}
 # --- 5. the beach: the player at cell (28, 2). Expected: zone = 07 (sand).
 state {"action":"load","name":"start"}
 mem_write {"address":"$12","hex":"1c"}
@@ -93,7 +94,50 @@ run {"frames":40}
 joystick {"port":2,"up":false}
 mem_read {"address":"$a0","length":1}
 screenshot {}
-# --- 8. death and restart: health 1 and a gang member straight ahead (an enemy shoots only while it is in view).
+# --- 8. the end of the game with the joystick only, on foot: the last case (entity 16) at (19, 14) gives heat 3,
+# then 12 cells to the boat at (30, 15) while the police come. Expected: state = 02.
+# (The other cases are still there in this test, thus the compass is not correct here.)
+state {"action":"load","name":"start"}
+mem_write {"address":"$12","hex":"12"}
+mem_write {"address":"$15","hex":"0e"}
+mem_write {"address":"exh+16","hex":"13"}
+mem_write {"address":"eyh+16","hex":"0e"}
+mem_write {"address":"$5d","hex":"01"}
+joystick {"port":2,"up":true}
+run {"frames":225}
+joystick {"port":2,"up":true,"right":true}
+run {"frames":14}
+joystick {"port":2,"up":true,"right":false}
+run {"frames":60}
+joystick {"port":2,"up":false}
+run {"frames":20}
+mem_read {"address":"$a0","length":1}
+screenshot {}
+# --- 9. the same by car: the parked car (entity 10) is put at the player. Expected: state = 02, incar = 01.
+state {"action":"load","name":"start"}
+mem_write {"address":"$12","hex":"12"}
+mem_write {"address":"$15","hex":"0e"}
+mem_write {"address":"exh+16","hex":"13"}
+mem_write {"address":"eyh+16","hex":"0e"}
+mem_write {"address":"exh+10","hex":"12"}
+mem_write {"address":"eyh+10","hex":"0e"}
+mem_write {"address":"$5d","hex":"01"}
+run {"frames":10}
+key {"key":"space","action":"press"}
+run {"frames":10}
+key {"key":"space","action":"release"}
+joystick {"port":2,"up":true}
+run {"frames":75}
+joystick {"port":2,"up":true,"right":true}
+run {"frames":10}
+joystick {"port":2,"up":true,"right":false}
+run {"frames":30}
+joystick {"port":2,"up":false}
+run {"frames":20}
+mem_read {"address":"$a0","length":1}
+mem_read {"address":"$59","length":1}
+screenshot {}
+# --- 10. death and restart: health 1 and a gang member straight ahead (an enemy shoots only while it is in view).
 # Expected: hp = 00, then 64 after the restart.
 state {"action":"load","name":"start"}
 mem_write {"address":"$5b","hex":"01"}
