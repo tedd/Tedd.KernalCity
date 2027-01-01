@@ -1,7 +1,9 @@
 ; Kernal City - a first-person city game for the Commodore 64.
 ;
-; A character mode raycaster (extended colour mode) draws the city; people, cars and pickups are sprites.
-; Joystick in port 2: turn, walk / drive, fire. SPACE: get into or out of a car.
+; A character mode raycaster (extended colour mode) draws the city and the beach; people, cars and pickups are
+; sprites. Joystick in port 2: turn, walk / drive, fire. SPACE: take a car (also one with a driver) or get out.
+; The goal: collect the eight cases, then escape with the boat at the beach. Crimes give heat: the police come
+; on foot and by car. The music (two SID voices) changes to a chase tune while there is heat.
 ;
 ; Build: ./build.sh (see ../AGENTS.md). It runs gen.py (writes tables.inc, city.inc, data.inc, defs.inc),
 ;        assembles this file and writes the media files to ../release.
@@ -24,6 +26,10 @@ T_PARKED  = 4
 T_TRAFFIC = 5
 T_CASE    = 6
 T_MEDKIT  = 7
+T_POLCAR  = 8
+T_BOAT    = 9
+W_SEA     = 14             ; wall type of the sea: drawn from the horizon down
+SAND      = 7              ; floor colour of the beach
 
 ; ---------------------------------------------------------------------------------------------- zero page
 pxs     = $10              ; player x: sub, fraction, cell
@@ -142,6 +148,17 @@ carcol  = $a8
 mvang   = $a9
 tmp3    = $aa
 tmp4    = $ab
+zone    = $ac              ; floor colour of the place of the player: 11 road, 7 sand (the beach)
+curtune = $ad              ; the tune that plays: 0 the city, 1 the chase, $ff none
+muson   = $ae
+mtick   = $af              ; ticks until the next step of the music
+mtempo  = $b0
+mdur    = $b1              ; steps until the next note: voice 1 at +0, voice 2 at +2
+mptr    = $b4              ; stream pointers: voice 1 at +0, voice 2 at +2
+sfreq   = $b8              ; effect on voice 3: frequency (high byte) and its change for each tick
+sswp    = $b9
+mnote   = $ba
+mx      = $bb
 
 * = $0801
         .byte $0b,$08,$0a,$00,$9e,$32,$30,$36,$34,$00,$00,$00     ; 10 SYS 2064
@@ -262,8 +279,8 @@ sysinit:
         lda #0
         sta ingame
         sta ticks
-        sta sfx1
         sta sfx3
+        sta muson
         sta flash
         sta $d015
         lda #$1b
@@ -281,6 +298,8 @@ sysinit:
         bpl -
         lda #15
         sta $d418
+        lda #$ff
+        sta curtune
         lda #$a7
         sta rnd
         rts
@@ -315,19 +334,17 @@ irq_bottom:
         sta $d012
 irq_tick:
         inc ticks
-        lda sfx1
-        beq +
-        dec sfx1
-        bne +
-        lda #$80
-        sta $d404
-+:      lda sfx3
-        beq +
-        dec sfx3
-        bne +
-        lda #$10
-        sta $d412
-+:      lda flash
+        cld                     ; the main program can be in decimal mode (addcash)
+        txa
+        pha
+        tya
+        pha
+        jsr sound
+        pla
+        tay
+        pla
+        tax
+        lda flash
         beq +
         dec flash
         bne +
@@ -393,6 +410,7 @@ title:
         sta $d015
         sta $d020
         sta $d021
+        jsr tune                ; A = 0: the city tune
         lda #$40                ; the own font is at the codes 64..127 (the character ROM is not used)
         sta txtor
         lda #$1b
@@ -455,19 +473,19 @@ t2:     .byte 6, 4
         .text "EIGHT CASES OF CASH ARE HIDDEN"
         .byte 0
 t3:     .byte 7, 4
-        .text "IN THE YARDS OF THE CITY."
+        .text "IN THE CITY AND ON THE BEACH."
         .byte 0
 t4:     .byte 9, 4
-        .text "COLLECT THEM. THE RED GANG AND"
+        .text "TAKE THEM ALL, THEN ESCAPE WITH"
         .byte 0
 t5:     .byte 10, 4
-        .text "THE POLICE SHOOT AT YOU."
+        .text "THE BOAT. GANG AND POLICE SHOOT."
         .byte 0
 t6:     .byte 13, 4
         .text "JOYSTICK PORT 2: MOVE AND FIRE"
         .byte 0
 t7:     .byte 14, 4
-        .text "SPACE: GET INTO / OUT OF A CAR"
+        .text "SPACE: TAKE A CAR / GET OUT"
         .byte 0
 t8:     .byte 20, 12
         .text "PRESS FIRE TO START"
@@ -475,11 +493,11 @@ t8:     .byte 20, 12
 
 ; ---------------------------------------------------------------------------------------------- game over
 gameover:
-        lda #0
-        sta $d404
-        sta $d40b
-        sta $d412
-        lda #$c0
+        lda state
+        cmp #2
+        beq +
+        jsr musoff              ; dead: silence. After the escape the music plays on.
++:      lda #$c0
         sta txtor
         lda state
         cmp #2
@@ -631,6 +649,7 @@ maprow: ldy #31
         sta heat
         sta heatl
         sta heath
+        sta zone
         sta state
         sta cashb
         sta cashb+1
@@ -755,8 +774,27 @@ ct1:    sta msgt
         lda #0
         sta heath
         dec heat
-+:
-        lda joy
++:      ; the music follows the heat
+        lda heat
+        beq +
+        lda #1
++:      jsr tune
+        ; the beach has sand in place of the road
+        ldx #11
+        lda pxc
+        cmp #BEACH
+        bcc +
+        ldx #SAND
++:      cpx zone
+        beq zn1
+        stx zone
+        stx $d022
+        cpx #SAND
+        bne zn1
+        lda #<msg_beach
+        ldy #>msg_beach
+        jsr message
+zn1:    lda joy
         sta joyold
         lda keys
         sta keysold
@@ -901,22 +939,7 @@ dturn:  ; turn only while the car moves
         lda pa
         adc tmp
         sta pa
-dmove:  ; engine sound
-        lda tmp2
-        lsr
-        lsr
-        lsr
-        clc
-        adc #3
-        sta $d408
-        lda tmp2
-        asl
-        asl
-        asl
-        asl
-        asl
-        sta $d407
-        lda tmp2
+dmove:  lda tmp2                ; (the interrupt makes the engine sound from spd)
         bne +
         rts
 +:      ; amount = |speed| * dt, at most 255
@@ -1058,6 +1081,8 @@ usecar:
         bne +
         rts
 +:      dex
+        lda etype,x
+        pha
         lda #0
         sta etype,x
         sta spd
@@ -1073,9 +1098,15 @@ usecar:
         sta pyc
         lda #1
         sta incar
-        lda #$41
-        sta $d40b               ; engine on
-        lda #<msg_drive
+        jsr sfx_car
+        pla
+        cmp #T_TRAFFIC
+        bne +
+        jsr addheat             ; the car had a driver: that is a crime
+        lda #<msg_jack
+        ldy #>msg_jack
+        jmp message
++:      lda #<msg_drive
         ldy #>msg_drive
         jmp message
 leavecar:
@@ -1087,8 +1118,8 @@ leavecar:
         lda #<msg_stop
         ldy #>msg_stop
         jmp message
-+:      ; a free entity for the car
-        ldx #NENT-1
++:      ; a free entity for the car: not one of the last four, which are for the police
+        ldx #NENT-5
 -:      lda etype,x
         beq +
         dex
@@ -1110,8 +1141,7 @@ leavecar:
         sta incar
         sta spd
         sta evis,x
-        lda #$40
-        sta $d40b
+        jsr sfx_car
         ; step out to the side when there is room
         lda pa
         clc
@@ -1481,7 +1511,10 @@ shade:  ldx col
         lda #HORIZON
         sec
         sbc hhtab,y
-        sta ytop
+        cpx #W_SEA
+        bne +
+        lda #HORIZON            ; the sea is flat: from the horizon down to the shore
++:      sta ytop
         lda wchar,x
         sta wch
         ldx col
@@ -1729,6 +1762,11 @@ e2:     lda evis,x
         ldx ei
         lda etype,x
         beq enext
+        ; the target of the compass is projected at each distance
+        inx
+        cpx ncase
+        beq eprj
+        dex
         ; in range for a sprite?
         lda adxh
         cmp #10
@@ -1749,7 +1787,8 @@ e2:     lda evis,x
         lda #1
         sta evis,x
         bne enext
-+:      jsr project
++:
+eprj:   jsr project
 enext:  ldx ei
         dex
         bmi +
@@ -1761,14 +1800,20 @@ enext:  ldx ei
         jsr random
         and #$1f
         bne e4
-        ldx #NENT-1
--:      lda etype,x
+        ldx #NENT-1             ; the police use the last four entries only: one stays free for the car
+-:      lda etype,x             ; that the player leaves
         beq e3
         dex
-        bpl -
+        cpx #NENT-5
+        bne -
 e4:     rts
-e3:     lda #T_POLICE
-        sta etype,x
+e3:     lda #T_POLCAR           ; the player drives: a police car. On foot: a car or an officer
+        ldy incar
+        bne e5
+        ldy rnd
+        bmi e5
+        lda #T_POLICE
+e5:     sta etype,x
         lda #6
         sta ecol,x
         lda #3
@@ -1797,7 +1842,7 @@ behave: lda etype,x
         lda behtab,y
         pha
         rts
-behtab: .word b_none-1, b_ped-1, b_gang-1, b_gang-1, b_parked-1, b_traffic-1, b_case-1, b_medkit-1
+behtab: .word b_none-1, b_ped-1, b_gang-1, b_gang-1, b_parked-1, b_traffic-1, b_case-1, b_medkit-1, b_polcar-1, b_boat-1
 
 b_none: rts
 
@@ -1837,6 +1882,22 @@ b_case: ; the nearest case, for the compass
         jsr message
         lda cases
         bne +
+        lda #3                  ; all cases: the police know it. The boat is the target now.
+        sta heat
+        lda #<msg_boat
+        ldy #>msg_boat
+        jsr message
++:      rts
+
+; The boat at the beach: the way out when all cases are collected.
+b_boat: lda cases
+        bne +
+        ldx ei
+        inx
+        stx ncase               ; the compass shows the boat
+        lda #$c0
+        jsr near
+        bcs +
         lda #2
         sta state
 +:      rts
@@ -1879,7 +1940,17 @@ b_ped:  ; run over by the player's car?
 pedspd: .byte 0, 5, 10, 15, 20, 25, 30
 
 b_traffic:
+        ; the player on foot is less than one cell away: the driver stops, and the car can be taken
+        lda incar
+        bne bt_go
+        lda adxh
+        ora adyh
+        bne bt_go
         ldx ei
+        inx
+        stx nearcar
+        rts
+bt_go:  ldx ei
         ldy dt
         lda trafspd,y
         sta amount
@@ -1894,25 +1965,46 @@ b_traffic:
         adc edir,x
         and #3
         sta edir,x
-+:      ; a car hits the player on foot
-        lda incar
-        bne +
++:      rts
+
+; A police car: follows the player while there is heat and rams. Without heat it drives away.
+b_polcar:
+        inc npolice
+        lda heat
+        bne bp1
+        lda wasvis
+        bne bt_go
+        ldx ei
+        sta etype,x             ; A = 0: not in view, it is removed
+        rts
+bp1:    lda #$c0
+        jsr near
+        bcs bp2
         lda hurtcd
         bne +
-        lda #$90
-        jsr near
-        bcs +
-        lda #15
+        lda #6
         jsr hurt
+        jsr cr2                 ; the car of the player loses speed
 +:      rts
+bp2:    ldx ei
+        ldy dt
+        lda polcspd,y
+        sta amount
+        jmp chase
+polcspd: .byte 0, 30, 60, 90, 120, 150, 180
 trafspd: .byte 0, 22, 44, 66, 88, 110, 132
 
 b_gang: ldx ei
         lda etype,x
         cmp #T_POLICE
-        bne +
+        bne bg0
         inc npolice
-+:      jsr runover
+        lda heat
+        ora wasvis
+        bne bg0
+        sta etype,x             ; A = 0: no heat and not in view: the officer goes away
+        rts
+bg0:    jsr runover
         bcs +
         rts
 +:      ldx ei
@@ -1964,7 +2056,7 @@ bg_move:
 +:      lda polspd,y
 bg2:    sta amount
         ; along the axis with the larger distance, toward the player
-        lda adxh
+chase:  lda adxh
         cmp adyh
         bcc bg_y
         bne bg_x
@@ -2021,15 +2113,9 @@ ro_no:  sec
 
 ; Entity X died: reward or heat, then it comes back somewhere else.
 killed: lda etype,x
-        cmp #T_PED
-        bne +
-        lda heat
-        cmp #5
-        bcs k1
-        inc heat
-k1:     lda #0
-        sta heatl
-        sta heath
+        cmp #T_GANG
+        beq +
+        jsr addheat             ; a citizen or an officer
         lda #<msg_ped
         ldy #>msg_ped
         jsr message
@@ -2046,6 +2132,17 @@ k2:     jsr sfx_hurt
         bne respawn
         lda #0                  ; police do not come back by themselves
         sta etype,x
+        rts
+
+; One more star of heat (5 at most); the time until the heat goes down starts again.
+addheat:
+        lda heat
+        cmp #5
+        bcs +
+        inc heat
++:      lda #0
+        sta heatl
+        sta heath
         rts
 
 ; Puts entity X on a spawn point away from the player.
@@ -2274,10 +2371,8 @@ pr_go:
         ldx ei
         ; the compass: where is the nearest case
         lda etype,x
-        cmp #T_CASE
-        bne +
         jsr setcompass
-+:      ; behind the player, or too near
+        ; behind the player, or too near
         lda zh
         bmi pr_out
         bne +
@@ -2510,9 +2605,11 @@ drawentity:
         cmp #T_PARKED
         bcc de_person
         cmp #T_CASE
-        bcs +
-        jmp de_car
-+:      jmp de_pickup
+        bcc +
+        cmp #T_POLCAR
+        beq +
+        jmp de_pickup
++:      jmp de_car
 
 de_person:
         ; top of the head: a little above the horizon
@@ -2605,7 +2702,14 @@ dp_b:   lda #6
         sta spshape
         jmp setsprite
 
-de_car: lda logz
+de_car: cmp #T_POLCAR
+        bne +
+        lda ticks               ; the light of a police car: blue and red in turn
+        and #8
+        beq +
+        lda #2
+        sta spcol
++:      lda logz
         cmp #145
         bcs dc_a2
         lda sprn
@@ -2654,12 +2758,14 @@ dc_a:   clc
         jmp setsprite
 
 de_pickup:
+        ldy #SH_CASE
         cmp #T_CASE
-        beq +
-        lda #SH_MEDKIT
-        bne dk1
-+:      lda #SH_CASE
-dk1:    sta spshape
+        beq dk1
+        ldy #SH_MEDKIT
+        cmp #T_MEDKIT
+        beq dk1
+        ldy #SH_BOAT
+dk1:    sty spshape
         lda logz
         cmp #140
         bcs +
@@ -2790,7 +2896,16 @@ hud:    ; not in every frame
         and #3
         beq +
         rts
-+:      ; health: ten cells
++:      ; the waves of the sea move
+        ldx #7
+hw1:    lda CHARSET+22*8,x
+        lsr
+        bcc hw2
+        ora #$80
+hw2:    sta CHARSET+22*8,x
+        dex
+        bpl hw1
+        ; health: ten cells
         lda hp
         clc
         adc #9
@@ -2881,7 +2996,7 @@ hud2:   .byte 22, 1
         .text "HEAT        CASES 0/8           FPS 00"
         .byte 0
 hud4:   .byte 24, 1
-        .text "NEXT CASE:"
+        .text "NEXT GOAL:"
         .byte 0
 hud_c0: .byte 24, 12
         .text "AHEAD                   "
@@ -2901,6 +3016,15 @@ hud_car: .byte 24, 12
 msg_go: .byte 23, 1
         .text "FIND THE EIGHT CASES."
         .byte 0
+msg_beach: .byte 23, 1
+        .text "THE BEACH."
+        .byte 0
+msg_jack: .byte 23, 1
+        .text "YOU TOOK THE CAR. THE POLICE COME."
+        .byte 0
+msg_boat: .byte 23, 1
+        .text "ALL CASES! NOW ESCAPE WITH THE BOAT."
+        .byte 0
 msg_case: .byte 23, 1
         .text "A CASE! $500"
         .byte 0
@@ -2911,7 +3035,7 @@ msg_kill: .byte 23, 1
         .text "ENEMY DOWN. $100"
         .byte 0
 msg_ped: .byte 23, 1
-        .text "A CITIZEN IS DOWN. THE POLICE COME."
+        .text "THAT IS A CRIME. THE POLICE COME."
         .byte 0
 msg_drive: .byte 23, 1
         .text "YOU DRIVE. SPACE: GET OUT."
@@ -2923,64 +3047,217 @@ msg_dead: .byte 23, 1
         .text "YOU ARE DEAD. PRESS FIRE.          "
         .byte 0
 msg_won: .byte 23, 1
-        .text "ALL CASES. THE CITY IS YOURS. FIRE."
+        .text "YOU ESCAPED WITH THE CASH! FIRE.   "
         .byte 0
 
 ; ============================================================================================== sound
+; Voice 1 and 2 play the music. Voice 3 has the effects; without an effect it has the siren (heat) or the engine.
 sfx_gun:
-        lda #$00
-        sta $d405
-        lda #$f9
-        sta $d406
-        lda #$28
-        sta $d401
-        lda #$81
-        sta $d404
-        lda #4
-        sta sfx1
-        rts
+        ldx #1
+        bne sfx
 sfx_shot:                       ; an enemy shoots: lower and shorter
-        lda #$00
-        sta $d405
-        lda #$a7
-        sta $d406
-        lda #$12
-        sta $d401
-        lda #$81
-        sta $d404
-        lda #3
-        sta sfx1
-        rts
+        ldx #2
+        bne sfx
 sfx_pick:
-        lda #$09
-        sta $d413
-        lda #$00
-        sta $d414
-        lda #$50
-        sta $d40f
-        lda #$11
-        sta $d412
-        lda #8
-        sta sfx3
-        rts
+        ldx #3
+        bne sfx
 sfx_hurt:
-        lda #$09
-        sta $d413
-        lda #$00
-        sta $d414
-        lda #$07
-        sta $d40f
-        lda #$21
+        ldx #4
+        bne sfx
+sfx_car:
+        ldx #5
+sfx:    lda sfxlen-1,x
+        sta sfx3                ; first: from now the interrupt does not write the siren or the engine
+        lda #0
         sta $d412
-        lda #8
-        sta sfx3
+        lda sfxad-1,x
+        sta $d413
+        lda sfxsr-1,x
+        sta $d414
+        lda sfxsw-1,x
+        sta sswp
+        lda sfxfq-1,x
+        sta sfreq
+        sta $d40f
+        lda sfxct-1,x
+        sta $d412
+        rts
+;               gun  shot pick hurt car
+sfxlen: .byte   5,   4,   10,  8,   10
+sfxad:  .byte   $00, $00, $09, $09, $08
+sfxsr:  .byte   $f9, $a7, $00, $00, $00
+sfxfq:  .byte   $28, $12, $48, $0a, $05
+sfxsw:  .byte   $fd, $fe, $06, $ff, $01
+sfxct:  .byte   $81, $81, $11, $21, $21
+
+; Starts tune A (0 the city, 1 the chase) when it is not the current one.
+tune:   cmp curtune
+        beq tn_x
+        php
+        sei
+        sta curtune
+        asl
+        asl
+        tax
+        lda tunetab,x
+        sta mptr
+        sta mstartl
+        lda tunetab+1,x
+        sta mptr+1
+        sta mstarth
+        lda tunetab+2,x
+        sta mptr+2
+        sta mstartl+2
+        lda tunetab+3,x
+        sta mptr+3
+        sta mstarth+2
+        ldx curtune
+        lda tempotab,x
+        sta mtempo
+        lda #0
+        sta mtick
+        lda #1
+        sta mdur
+        sta mdur+2
+        sta muson
+        ldx #13                 ; the instruments of voice 1 and 2
+tn1:    lda musregs,x
+        sta $d400,x
+        dex
+        bpl tn1
+        plp
+tn_x:   rts
+;                freq  pulse  ctrl AD   SR
+musregs: .byte   0, 0, 0, 8,  $40, $0a, $69
+         .byte   0, 0, 0, 0,  $20, $09, $58
+mwave:  .byte $40, 0, $20       ; waveform of voice 1 (pulse) and 2 (sawtooth), indexed 0 and 2
+sidofs: .byte 0, 0, 7
+mstartl: .byte 0, 0, 0
+mstarth: .byte 0, 0, 0
+
+musoff: lda #0
+        sta muson
+        sta $d404
+        sta $d40b
+        lda #$ff
+        sta curtune
+        rts
+
+; Called by the interrupt in each 1/50 s: one tick of the music and of voice 3.
+sound:  lda muson
+        beq snd1
+        dec mtick
+        bpl snd1
+        lda mtempo
+        sta mtick
+        ldx #2
+mv:     dec mdur,x
+        beq mnew
+        lda mdur,x
+        cmp #1
+        bne mnext
+mrest:  ldy sidofs,x            ; the last step of a note, or a rest: gate off
+        lda mwave,x
+        sta $d404,y
+        bne mnext
+mnew:   lda (mptr,x)
+        cmp #$ff
+        bne mn1
+        lda mstartl,x           ; the end of the stream: from the start again
+        sta mptr,x
+        lda mstarth,x
+        sta mptr+1,x
+        bne mnew
+mn1:    inc mptr,x
+        bne mn2
+        inc mptr+1,x
+mn2:    pha
+        lsr
+        lsr
+        lsr
+        lsr
+        lsr
+        tay
+        lda durtab,y
+        sta mdur,x
+        pla
+        and #$1f
+        beq mrest
+        clc
+        adc mbase,x
+        sta mnote
+        ldy sidofs,x
+        stx mx
+        ldx mnote
+        lda freqlo,x
+        sta $d400,y
+        lda freqhi,x
+        sta $d401,y
+        ldx mx
+        lda mwave,x
+        ora #1
+        sta $d404,y
+mnext:  dex
+        dex
+        bpl mv
+snd1:   lda sfx3
+        beq snd_idle
+        dec sfx3
+        clc
+        lda sfreq
+        adc sswp
+        sta sfreq
+        sta $d40f
+        rts
+snd_idle:
+        lda ingame
+        beq snd_off
+        lda state
+        bne snd_off
+        lda heat
+        beq snd_eng
+        lda ticks
+        bmi snd_eng
+        and #$10                ; the siren: two tones, 2.5 s on and 2.5 s off
+        beq sn1
+        lda #$0b
+sn1:    clc
+        adc #$1f
+        sta $d40f
+        lda #$70
+        ldx #$11
+        bne snd_set
+snd_eng:
+        lda incar
+        beq snd_off
+        lda spd                 ; the engine: the pitch follows the speed
+        bpl sn2
+        eor #$ff
+sn2:    lsr
+        lsr
+        lsr
+        clc
+        adc #2
+        sta $d40f
+        lda #$60
+        ldx #$21
+snd_set:
+        sta $d414
+        lda #0
+        sta $d413
+        stx $d412
+        rts
+snd_off:
+        lda #0
+        sta $d412
         rts
 
 ; ============================================================================================== data
 ; Building types 0..15: colour of the faces a ray hits while it moves in x / in y, character, height.
-wcol0:  .byte 0, 15, 12, 10,  8, 13, 15,  7,  3, 12, 14, 10,  5, 12, 1, 1
-wcol1:  .byte 0, 12, 11,  2,  9,  5, 12,  8, 14, 11,  4,  2,  9, 11, 15, 15
-wchar:  .byte 0, 15, 16+128, 18+192, 16+192, 17+128, 19+128, 18+192, 17+192, 16+128, 19+192, 20+192, 21+192, 18+192, 15, 15
+; Type 12 is a tree or a palm, 13 the wall around the city, 14 the sea (W_SEA), 15 a beach hut.
+wcol0:  .byte 0, 15, 12, 10,  8, 13, 15,  7,  3, 12, 14, 10,  5, 12, 14, 8
+wcol1:  .byte 0, 12, 11,  2,  9,  5, 12,  8, 14, 11,  4,  2,  9, 11, 14, 9
+wchar:  .byte 0, 15, 16+128, 18+192, 16+192, 17+128, 19+128, 18+192, 17+192, 16+128, 19+192, 20+192, 21+192, 18+192, 22, 20+128
 hlog:   .byte 0, 0, 44, 28, 44, 65, 79, 28, 44, 65, 44, 28, 0, 44, 0, 0
 
 prevrt: .fill 40, 10
@@ -3040,7 +3317,8 @@ chardata:
         .byte 219,219,219,219,219,219,219,219               ; 19 glass tower: vertical bands
         .byte 255,195,195,195,195,195,255,255               ; 20 shop window
         .byte 189,255,231,255,126,255,219,255               ; 21 leaves
-        .fill 512-22*8, 0
+        .byte $ff,$cf,$33,$fc,$ff,$f9,$66,$9f               ; 22 the sea: waves (hud moves them)
+        .fill 512-23*8, 0
 
         .include "data.inc"
         .include "tables.inc"

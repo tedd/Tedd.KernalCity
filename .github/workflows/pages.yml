@@ -46,10 +46,18 @@ jobs:
           python-version: "3.x"
       - name: Install c64dev
         run: |
-          dotnet tool install -g Tedd.Commodore.DevTools.Cli
+          dotnet tool install -g Tedd.Commodore.DevTools.Cli || true
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
           export PATH="$PATH:$HOME/.dotnet/tools"
-          # file_create is in version 0.1.94 and later
+          # file_create and --no-roms are in version 0.1.94 and later. If nuget.org has an older version, the tool
+          # is built from source.
+          if ! (c64dev tools | grep -q file_create && c64dev --help | grep -q -- --no-roms); then
+            dotnet tool uninstall -g Tedd.Commodore.DevTools.Cli || true
+            git clone --depth 1 https://github.com/tedd/Tedd.Commodore "$RUNNER_TEMP/Tedd.Commodore"
+            dotnet publish "$RUNNER_TEMP/Tedd.Commodore/src/Tedd.Commodore.DevTools.Cli" -c Release -o "$RUNNER_TEMP/c64dev"
+            echo "$RUNNER_TEMP/c64dev" >> "$GITHUB_PATH"
+            export PATH="$RUNNER_TEMP/c64dev:$PATH"
+          fi
           c64dev tools | grep -q file_create
       - name: Build the game (release/*.prg, .d64, .t64, .crt)
         run: game/build.sh c64dev

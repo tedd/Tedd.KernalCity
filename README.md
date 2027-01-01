@@ -10,17 +10,20 @@ makes it full screen and starts the sound).
 
 ## The game
 
-Eight cases of cash are hidden in the yards of a city of 32 x 32 cells. Collect them all. Gang members shoot at
-you. If you hit a citizen, the police come ("heat"). Parked cars can be taken: a car is fast and it runs over
-enemies, but a collision with a wall costs health. Medical kits give health back. The bottom line of the status
-display tells where the next case is.
+Eight cases of cash are hidden in a city of 32 x 32 cells and on its beach. Collect them all, then escape with the
+boat at the beach. Gang members shoot at you. Parked cars can be taken, and also cars with a driver: they stop
+when you stand near them. A car is fast and it runs over enemies, but a collision with a wall costs health.
+If you hit a citizen or take a car with a driver, the police come ("heat"): officers on foot who shoot, and
+police cars that follow and ram you. The heat goes down with time. The last case gives heat 3: the way to the
+boat is a chase. Medical kits give health back. The bottom line of the status display tells where the next goal
+is. The music has two tunes: one for the city and one for the chase.
 
 | Commodore 64 | Browser | Function |
 |---|---|---|
 | Joystick in port 2, left / right | Arrow keys or A / D | Turn |
 | Joystick up / down | Arrow keys or W / S | Walk or drive forward / backward |
 | Fire | Shift, X or Enter | Shoot (on foot) |
-| SPACE | Space | Get into the car in front of you / get out |
+| SPACE | Space | Take the car next to you / get out |
 | | F | Full screen on / off |
 
 On a telephone or tablet the page shows touch controls.
@@ -34,7 +37,7 @@ The directory [release](release) has the game for a Commodore 64 or an emulator:
 | `kernalcity.prg` | Program file. `LOAD"KERNALCITY",8` then `RUN`, or drop it on an emulator. |
 | `kernalcity.d64` | Disk image for a 1541. `LOAD"*",8,1` then `RUN`. |
 | `kernalcity.t64` | Tape container for emulators. |
-| `kernalcity.crt` | 16K cartridge (CRT type 0). Starts at power-on. |
+| `kernalcity.crt` | 16K cartridge (CRT type 0). The program is packed; the loader unpacks it at power-on. |
 
 The game has its own font and uses no ROM routine, thus it needs no KERNAL, BASIC or character ROM after the start.
 
@@ -59,6 +62,10 @@ The game has its own font and uses no ROM routine, thus it needs no KERNAL, BASI
 - Only the cells that changed since the previous frame are written to the screen.
 - People, cars and pickups are multicolour sprites in three size classes, sorted by distance and hidden behind
   walls with the depth of each column.
+- The sea is a wall type that is drawn from the horizon down, thus it looks like a flat surface. The floor colour
+  changes to sand when the player is on the beach.
+- Sound: a music player in the interrupt with two SID voices; the third voice has the effects, the siren and the
+  engine.
 - Speed: 17 to 18 game frames per second on a PAL machine.
 
 ## How it was made

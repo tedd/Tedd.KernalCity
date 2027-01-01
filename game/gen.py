@@ -81,8 +81,9 @@ for y in range(1, N - 1):
         if road(x) or road(y):
             city[y][x] = 0
 # blocks
+BEACH = 27                                                # from this column to the east: sand, then the sea
 for by in range(5):
-    for bx in range(5):
+    for bx in range(4):
         x0, y0 = 3 + bx * 6, 3 + by * 6
         kind = random.choice([0, 0, 0, 1, 2])             # 0 buildings, 1 park, 2 plaza with a tower
         pal = random.sample([2, 3, 4, 5, 6, 7, 8, 9, 10, 11], 3)
@@ -102,6 +103,16 @@ for by in range(5):
 for y in range(N):
     for x in range(N):
         if x in (0, N - 1) or y in (0, N - 1): city[y][x] = 13
+# the beach: open sand with palms (12) and huts (15); the sea (14) is the east edge, with two bays
+for y in range(1, N - 1):
+    for x in range(BEACH, N - 1):
+        city[y][x] = 12 if x >= 28 and not road(y) and random.random() < 0.10 else 0
+    city[y][N - 1] = 14
+for y in list(range(8, 13)) + list(range(20, 24)): city[y][30] = 14
+for y in range(9, 12): city[y][29] = 14
+for x, y in ((27, 5), (27, 16), (27, 22)): city[y][x] = 15
+BOAT = (30, 15)
+for x, y in ((30, 15), (29, 15), (29, 14), (29, 16), (30, 14), (30, 16)): city[y][x] = 0
 
 
 # ------------------------------------------------------------------------------------------------------------
@@ -190,13 +201,23 @@ for fr in (0, 1):
     shapes += [p[:21], p[21:], scale(p, 6, 21), scale(p, 4, 14)]      # big top, big bottom, A, B
 c = car()
 shapes += [[r[:12] for r in c], [r[12:] for r in c], scale(c, 12, 10)]
-shapes += [case(), medkit()]
-SH = dict(GUN=0, GUNFIRE=1, WHEEL=2, PERSON=3, CAR=11, CASE=14, MEDKIT=15)
+def boat():
+    g = blank(12, 21)
+    rect(g, 5, 1, 5, 15, 'k')                                         # mast
+    for y in range(2, 14):                                            # sails
+        rect(g, 6, y, 6 + (y - 1) * 5 // 12, y, 's')
+    for y in range(6, 14):
+        rect(g, 4 - (y - 5) * 3 // 8, y, 4, y, 'a')
+    rect(g, 0, 16, 11, 17, 'a'); rect(g, 1, 18, 10, 19, 'a'); rect(g, 2, 20, 9, 20, 'k')
+    return g
+
+shapes += [case(), medkit(), boat()]
+SH = dict(GUN=0, GUNFIRE=1, WHEEL=2, PERSON=3, CAR=11, CASE=14, MEDKIT=15, BOAT=16)
 
 # ------------------------------------------------------------------------------------------------------------
 # Entities
-T_PED, T_GANG, T_POLICE, T_PARKED, T_TRAFFIC, T_CASE, T_MEDKIT = 1, 2, 3, 4, 5, 6, 7
-NENT = 28
+T_PED, T_GANG, T_POLICE, T_PARKED, T_TRAFFIC, T_CASE, T_MEDKIT, T_POLCAR, T_BOAT = 1, 2, 3, 4, 5, 6, 7, 8, 9
+NENT = 32            # 27 entities at the start; the rest is free for the police and for a car that the player leaves
 roads = [(x, y) for y in range(1, N - 1) for x in range(1, N - 1) if city[y][x] == 0 and (road(x) or road(y))]
 yards = [(x, y) for y in range(1, N - 1) for x in range(1, N - 1) if city[y][x] == 0 and not (road(x) or road(y))]
 def far(p): return abs(p[0] - 2) + abs(p[1] - 2) >= 5
@@ -207,15 +228,23 @@ def take(lst, cond=lambda p: True):
         if cond(p) and all((p[0], p[1]) != (e[1], e[2]) for e in ents):
             return lst.pop(i)
     raise SystemExit("no place for an entity")
-for i in range(6): x, y = take(roads, far); ents.append((T_PED, x, y, random.choice([1, 3, 5, 7, 13, 14, 15, 4]), 1))
+def sand(p): return BEACH <= p[0] <= 29                               # the beach, away from the boat
+def yard(p): return p[0] < BEACH and far(p)
+for i in range(6):                                                    # two of the six people are on the beach
+    x, y = take(roads, far) if i < 4 else take(yards, sand)
+    ents.append((T_PED, x, y, random.choice([1, 3, 5, 7, 13, 14, 15, 4]), 1))
 for i in range(4): x, y = take(roads, lambda p: abs(p[0] - 2) + abs(p[1] - 2) >= 9); ents.append((T_GANG, x, y, 2, 2))
 x, y = 4, 2; ents.append((T_PARKED, x, y, 7, 1))                       # a car next to the start
-for i in range(3): x, y = take(roads, far); ents.append((T_PARKED, x, y, random.choice([2, 5, 14, 4, 1]), 1))
-for i in range(2): x, y = take(roads, far); ents.append((T_TRAFFIC, x, y, random.choice([13, 3, 15]), 1))
+for i in range(2): x, y = take(roads, far); ents.append((T_PARKED, x, y, random.choice([2, 5, 14, 4, 1]), 1))
+for i in range(3): x, y = take(roads, far); ents.append((T_TRAFFIC, x, y, random.choice([13, 3, 15]), 1))
+assert len(ents) == 16                                                # the tests use these numbers: the cases start at 16
 NCASES = 8
 for i in range(NCASES):
-    x, y = take(yards if i < 6 and yards else roads, far); ents.append((T_CASE, x, y, 7, 1))
+    x, y = take(yards, sand) if i < 2 else take(yards, yard) if i < 6 else take(roads, far)
+    ents.append((T_CASE, x, y, 7, 1))
 for i in range(2): x, y = take(roads, far); ents.append((T_MEDKIT, x, y, 1, 1))
+BOATENT = len(ents)
+ents.append((T_BOAT, BOAT[0], BOAT[1], 1, 1))                         # the boat: the way out when all cases are collected
 while len(ents) < NENT: ents.append((0, 0, 0, 0, 0))
 spawn = [take(roads, far) for _ in range(16)]
 
@@ -295,11 +324,65 @@ for line in FONT.strip().split("\n"):
     font += [(v << 2 | v << 1) & 0xFF for v in rows] + [0]
 assert len(font) == 512
 
+# ---------------------------------------------------------------- music
+# Two voices for each tune: the melody (SID voice 1) and the bass (voice 2). A tune is a list of bars of 16 steps.
+# A note is "name octave . steps" (c4.2, f#5.4), a rest is "-.steps". Steps: 1 2 3 4 6 8 12 16.
+# One byte for each note: bits 7-5 the length (index of DUR), bits 4-0 the note (0 = rest, 1 = the lowest note of
+# the voice). $ff ends the stream: the player starts it again.
+DUR = [1, 2, 3, 4, 6, 8, 12, 16]
+SEMI = {'c': 0, 'd': 2, 'e': 4, 'f': 5, 'g': 7, 'a': 9, 'b': 11}
+LEADBASE, BASSBASE = 24, 0                                            # note 1 of the melody is C4, of the bass C2
+def stream(bars, base):
+    out = []
+    for bar in bars:
+        steps = 0
+        for s in bar.split():
+            name, d = s.split('.'); d = int(d); steps += d
+            if name == '-': n = 0
+            else:
+                n = (int(name[-1]) - 2) * 12 + SEMI[name[0]] + ('#' in name) + 1 - base
+                assert 1 <= n <= 31, s
+            v = DUR.index(d) << 5 | n
+            assert v != 0xFF, s
+            out.append(v)
+        assert steps == 16, bar
+    return out + [0xFF]
+def octaves(root, last=None):                                         # a bass bar: the root and its octave in turn
+    lo = root; hi = root[:-1] + str(int(root[-1]) + 1)
+    return f"{lo}.2 {hi}.2 {lo}.2 {hi}.2 {lo}.2 {hi}.2 {last or lo}.2 {hi}.2"
+def drive(root):                                                      # a bass bar for the chase: 3 + 3 + 2
+    lo = root; hi = root[:-1] + str(int(root[-1]) + 1)
+    return f"{lo}.2 {lo}.2 {hi}.2 {lo}.2 {lo}.2 {hi}.2 {lo}.2 {hi}.2"
+CITY_A = ["a4.3 c5.3 e5.2 e5.2 d5.2 c5.4", "a4.3 c5.3 f5.2 f5.2 e5.2 c5.4",
+          "g4.3 c5.3 e5.2 g5.2 e5.2 c5.4", "g4.3 b4.3 d5.2 d5.2 e5.2 d5.4"]
+CITY_A2 = ["a4.3 c5.3 e5.2 e5.2 d5.2 c5.4", "a4.3 c5.3 f5.2 f5.2 e5.2 c5.4",
+           "g5.3 e5.3 c5.2 e5.2 g5.2 c6.4", "b5.3 g5.3 d5.2 e5.4 -.4"]
+CITY_B = ["d5.2 f5.2 a5.4 a5.2 g5.2 f5.4", "e5.2 a5.2 c6.4 c6.2 b5.2 a5.4",
+          "d5.2 f5.2 a5.4 d6.2 c6.2 a5.4", "g#5.4 b5.4 e5.6 -.2"]
+CITY_BASS_A = [octaves("a2", "e3"), octaves("f2", "c3"), octaves("c3", "g3"), octaves("g2", "d3")]
+CITY_BASS_B = [octaves("d3", "a2"), octaves("a2", "e3"), octaves("d3", "a2"), octaves("e2", "b2")]
+CHASE = ["e5.2 g5.2 b5.2 e5.2 g5.2 b5.2 a5.2 g5.2", "e5.2 g5.2 b5.2 e6.4 d6.2 b5.4",
+         "c5.2 e5.2 g5.2 c5.2 e5.2 g5.2 f#5.2 e5.2", "d5.2 f#5.2 a5.2 d6.4 c6.2 a5.4",
+         "b5.3 b5.3 b5.2 a5.2 g5.2 a5.4", "b5.3 b5.3 b5.2 d6.2 b5.2 a5.4",
+         "g5.3 g5.3 g5.2 f#5.2 e5.2 f#5.4", "f#5.2 b5.2 d#6.4 f#6.4 -.4"]
+CHASE_BASS = [drive(r) for r in ("e2", "e2", "c2", "d2", "e2", "e2", "c2", "b2")]
+music = [("mus0a", stream(CITY_A + CITY_A2 + CITY_B + CITY_A2, LEADBASE)),
+         ("mus0b", stream(CITY_BASS_A * 2 + CITY_BASS_B + CITY_BASS_A, BASSBASE)),
+         ("mus1a", stream(CHASE, LEADBASE)), ("mus1b", stream(CHASE_BASS, BASSBASE))]
+# SID frequency values (PAL) from C2; index 0 is not used
+freq = [0] + [round(440 * 2 ** ((36 + i - 69) / 12) * 16777216 / 985248) for i in range(55)]
+
 with open(os.path.join(OUT, "data.inc"), "w", newline="\n") as f:
     f.write("; Generated by gen.py. Do not edit.\n")
     emit(f, "ini_type", [e[0] for e in ents]); emit(f, "ini_x", [e[1] for e in ents]); emit(f, "ini_y", [e[2] for e in ents])
     emit(f, "ini_col", [e[3] for e in ents]); emit(f, "ini_hp", [e[4] for e in ents])
     emit(f, "spawnx", [p[0] for p in spawn]); emit(f, "spawny", [p[1] for p in spawn])
+    emit(f, "freqlo", [v & 255 for v in freq]); emit(f, "freqhi", [v >> 8 for v in freq])
+    emit(f, "durtab", DUR)
+    f.write("tunetab:\n    .word mus0a, mus0b, mus1a, mus1b\n")
+    emit(f, "tempotab", [5, 3])                                       # ticks for a step, minus one: the city, the chase
+    emit(f, "mbase", [LEADBASE, 0, BASSBASE])
+    for name, data in music: emit(f, name, data)
     emit(f, "font", font)
     f.write("spritedata:\n")
     for g in shapes:
@@ -309,7 +392,7 @@ with open(os.path.join(OUT, "data.inc"), "w", newline="\n") as f:
 with open(os.path.join(OUT, "defs.inc"), "w", newline="\n") as f:
     f.write("; Generated by gen.py. Do not edit.\n")
     for k, v in SH.items(): f.write(f"SH_{k} = {v}\n")
-    f.write(f"NENT = {NENT}\nNCASES = {NCASES}\nNSHAPES = {len(shapes)}\n")
+    f.write(f"NENT = {NENT}\nNCASES = {NCASES}\nNSHAPES = {len(shapes)}\nBEACH = {BEACH}\nBOATENT = {BOATENT}\n")
 
 with open(os.path.join(OUT, "city.inc"), "w", newline="\n") as f:
     f.write("; Generated by gen.py. Do not edit. 32 rows of 32 cells.\n")
@@ -317,4 +400,7 @@ with open(os.path.join(OUT, "city.inc"), "w", newline="\n") as f:
     for row in city:
         f.write("    .byte " + ",".join(str(v) for v in row) + "\n")
 if "-v" in sys.argv:
-    for row in city: print("".join(".#"[v > 0] if v != 12 else "T" for v in row))
+    for y, row in enumerate(city):
+        print("".join("@" if any(e[0] and (e[1], e[2]) == (x, y) for e in ents) else "T" if v == 12 else "~" if v == 14 else ".#"[v > 0]
+                      for x, v in enumerate(row)))
+    for i, e in enumerate(ents): print(i, e)

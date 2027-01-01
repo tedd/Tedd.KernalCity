@@ -97,7 +97,8 @@ Run all commands from the repository root. Set `C64DEV` to the command if it is 
 1. Change `game/kernalcity.asm` (or `game/gen.py` for tables, the city map, sprite shapes and the font).
 2. Test: `game/test.sh game/tests/start.txt`, then look at the pictures in `game/tests/out/`.
 3. Function test: `game/test.sh game/tests/play.txt`. Compare the printed memory values with the expected values
-   in the comments of the script (cash after shooting, in car, win state, health after death and after restart).
+   in the comments of the script (cash after shooting, the parked car, a car with a driver, the police, the beach,
+   the last case, the boat, death and restart). `game/tests/cart.txt` starts the built cartridge (after step 6).
 4. Speed: `game/test.sh game/tests/profile.txt`. The game shows its frame rate (`FPS`) and stores it at `$97`.
    The value at this time is `$11` to `$12` (17 to 18). Do not accept a change that makes it lower without a reason.
 5. Automatic check: `game/check.sh` runs the function test and compares the values. Exit code 0 is a pass. The
@@ -130,14 +131,14 @@ From there: change memory, give input, `run`, `screenshot`. `state load` returns
    font, sprite shapes) and `defs.inc` (constants). The generator uses a fixed random seed: the city is the same
    at each build.
 2. `file_create` assembles `kernalcity.asm` to `release/kernalcity.prg`.
-3. `mkcart.py` takes the two used ranges of the program (`$0810` and up, `$4000` and up) and writes
-   `cartdata.inc`.
+3. `mkcart.py` packs the program from `$0810` to its end and writes `cartdata.inc` (the packed bytes and
+   `cart_end`). The format is a simple LZ code; it is described at the top of `mkcart.py`.
 4. `file_create` writes the `.d64` and `.t64` from the `.prg`, and assembles `cart.asm` to the `.crt`.
 
-The cartridge is 16K (`$8000-$BFFF`). `cart.asm` copies the program to RAM and jumps to `$0810`. The used size is
-printed by the build (`CRT ... byte(s) of ROM`); the limit is 16,384. At this time it is 16,034: **there are
-about 350 bytes left.** A larger game needs a different cartridge type (the tools write type 0 only) or
-compression, or the page must load the `.prg` in a different way.
+The cartridge is 16K (`$8000-$BFFF`). `cart.asm` unpacks the program to RAM at `$0810` and jumps to it. `mkcart.py`
+prints the packed size and the free bytes, and stops the build if the packed program does not fit. At this time
+the program is 24,418 bytes and the packed program 10,756: **there are about 5,400 bytes left.** The
+program must end below `$8000`, because the cartridge ROM is at `$8000` while the loader unpacks.
 
 The GitHub workflow (`.github/workflows/pages.yml`) installs `c64dev` from nuget.org, runs `game/build.sh` and
 `game/check.sh`, then publishes the page with the cartridge of that build. It warns when the committed `release/`
@@ -155,10 +156,10 @@ differs from the build, and it keeps the media files as the artifact `kernalcity
 | control | `readjoy`, `control`, `onfoot`, `driving`, `moveplayer`, `crash`, `usecar`, `leavecar` |
 | arithmetic | `smul8`, `mul16s8` (tables of squares), `log16` |
 | render | `render` (two passes over the columns), `castcol` (DDA), `shade`, `drawcol`, `fillchar`, `fillcol` |
-| entities | `entities`, `behave` with a jump table (`b_ped`, `b_gang`, `b_parked`, `b_traffic`, `b_case`, `b_medkit`), `runover`, `killed`, `respawn`, `emove`, `hurt`, `addcash`, `project`, `setcompass` |
+| entities | `entities`, `behave` with a jump table (`b_ped`, `b_gang`, `b_parked`, `b_traffic`, `b_case`, `b_medkit`, `b_polcar`, `b_boat`), `runover`, `killed`, `addheat`, `respawn`, `emove`, `hurt`, `addcash`, `project`, `setcompass` |
 | sprites | `sprites` (nearest first), `drawentity`, `hittest`, `setsprite` |
 | status | `message`, `hud` |
-| sound | `sfx_gun`, `sfx_shot`, `sfx_pick`, `sfx_hurt` |
+| sound | `sfx` with its table (`sfx_gun`, `sfx_shot`, `sfx_pick`, `sfx_hurt`, `sfx_car`), `tune`, `musoff`, `sound` (called by the interrupt: the music player, the effect, the siren, the engine) |
 | data | text, tables, includes |
 
 Main loop: `mainloop` → `control` → `render` → `entities` → `sprites` → `hud` → `frame_done`. `dt` is the number
@@ -168,12 +169,12 @@ Memory map:
 
 | Range | Content |
 |---|---|
-| `$0010-$00AB` | Zero page variables (listed with comments at the top of the source) |
+| `$0010-$00BB` | Zero page variables (listed with comments at the top of the source) |
 | `$0400`, `$D800` | Screen and colour RAM. Rows 0-21 are the 3D view, rows 22-24 the status display |
 | `$0801-$2FFF` | BASIC line (`SYS 2064`), code from `$0810` |
 | `$3000-$37FF` | Sprite shapes (copied from `spritedata`) |
 | `$3800-$3FFF` | Character set: 0-63 wall and edge characters, 64-127 the font, 192-255 the font inverted |
-| `$4000-` | Tables and data (`tables.inc`, `city.inc`, `data.inc`) |
+| `$4000-` | Tables and data (`tables.inc`, `city.inc`, `data.inc` with the music) |
 | `$A000-$BFFF` | The map in RAM: cell (x, y) at `$A000 + y*256 + x`. 0 is free, other values are wall types |
 
 `$01` is `$35` during the game: all RAM plus I/O, no ROM. The interrupt vector is the hardware vector `$FFFE`.
@@ -183,8 +184,21 @@ Rules that keep the game correct:
 - **No ROM.** Do not call KERNAL or BASIC and do not read the character ROM. The web page has no Commodore ROM.
 - **Delta drawing.** `drawcol` writes only cells that changed; the `prev*` arrays hold the previous frame. Code
   that writes to rows 0-21 in a different way must reset these arrays (see `gameinit`).
-- **Entity tables** (`etype`, `exl/exh`, `eyl/eyh`, `ehp`, ...) have `NENT` entries; type 0 is a free entry.
-  Entity numbers are fixed by `gen.py` (the cases start at entry 16).
+- **Entity tables** (`etype`, `exl/exh`, `eyl/eyh`, `ehp`, ...) have `NENT` (32) entries; type 0 is a free entry.
+  Entity numbers are fixed by `gen.py` and the tests use them: people 0-5, gang 6-9, parked cars 10-12, cars with
+  a driver 13-15, cases 16-23, medical kits 24-25, the boat 26. The last four entries are for the police only
+  (`e3` in `entities`); `leavecar` uses the others, thus the car that the player leaves always has an entry.
+- **Game rules.** Crimes (a citizen or an officer is hit, a car with a driver is taken) call `addheat`. While
+  `heat` is not zero the police come (officers `T_POLICE`, cars `T_POLCAR`), the siren sounds and the chase tune
+  plays. The heat goes down with time. The last case sets the heat to 3 and makes the boat (`b_boat`) the target;
+  the game is won at the boat.
+- **The beach** is the map from column `BEACH` (27) to the east. The floor has one colour for the full view
+  (`$D022`): `control` sets it to sand when the player is on the beach (`zone`). The sea is wall type 14
+  (`W_SEA`): `shade` draws it from the horizon down, thus it looks flat. `hud` rotates its character (22).
+- **Sound.** SID voice 1 and 2 play the music, voice 3 has the effects. All sound registers are written by
+  `sound` in the interrupt or by `sfx`; `sfx` sets `sfx3` first, which stops the writes of the interrupt to
+  voice 3. A tune is two byte streams made by `gen.py` (notation in its comments). The interrupt saves A, X, Y
+  and clears the decimal flag; code that it calls must not use the variables of the main program.
 - **Text** is printed with `print`, which adds `txtor` (`$40` font, `$C0` inverted font). Only the 64 glyphs of
   `FONT` in `gen.py` exist: upper case letters, digits and basic punctuation.
 
@@ -248,5 +262,8 @@ GitHub Pages: repository Settings > Pages > Source must be "GitHub Actions".
 
 - More speed: the DDA loop (`dda`, `stepx`, `stepy`) and `drawcol` take most of the time.
 - The 6502 of a 1541 disk drive as a second processor.
-- Music; more wall types; a larger city (the map format has room for 32 x 32 only with one-byte cell coordinates).
+- A third music voice on the title; more tunes; more wall types (all 16 are in use: a type needs 4 bits in the
+  tables `wcol0`, `wcol1`, `wchar`, `hlog` only, thus more types are possible with longer tables).
+- A larger city (the map format has room for 32 x 32 only with one-byte cell coordinates).
+- Police cars that find a way around buildings (now they go straight toward the player).
 - A cassette image (`.tap`): the tools do not write it.

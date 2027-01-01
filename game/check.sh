@@ -11,11 +11,18 @@ check() {
     if printf '%s' "$line" | grep -Eq "$2"; then echo "ok    $3   [$line]" | cut -c1-90
     else echo "FAIL  $3   expected /$2/, got [$line]"; fail=1; fi
 }
-check 1 '^00A1: 00 0[1-9] 00' "shooting gives cash"
-check 2 '^0059: 01 [0-9A-F]*[1-9A-F]' "the player is in the car and it moves"
-check 3 '^00A0: 02'           "the last case wins the game"
-check 4 '^005B: 00'           "the player dies"
-check 5 '^005B: 64'           "a new game has full health"
+check 1  '^00A1: 00 0[1-9] 00' "shooting gives cash"
+check 2  '^0059: 01 ([1-9A-F].|.[1-9A-F])' "the player drives the parked car"
+check 3  '^0059: 01 .. .. 01'  "a car with a driver is taken, heat 1"
+check 4  '^0091: 0[1-9]'       "the police come"
+check 5  '^00AD: 01'           "the chase tune plays"
+check 6  '^005B: ([0-5].|6[0-3])' "a police car hurts the player"
+check 7  '^00AC: 07'           "the beach has sand"
+check 8  '^00A0: 00'           "the last case does not end the game"
+check 9  '^005C: 03'           "the last case gives heat 3"
+check 10 '^00A0: 02'           "the boat wins the game"
+check 11 '^005B: 00'           "the player dies"
+check 12 '^005B: 64'           "a new game has full health"
 if printf '%s\n' "$out" | grep -Eqi "^Argument |^Unknown |assembly failed|error:"; then
     echo "FAIL  a step of the script reported an error"; printf '%s\n' "$out" | grep -Ei "^Argument |^Unknown |assembly failed|error:" | head -5; fail=1
 fi
