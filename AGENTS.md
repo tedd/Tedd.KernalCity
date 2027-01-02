@@ -100,10 +100,11 @@ Run all commands from the repository root. Set `C64DEV` to the command if it is 
    in the comments of the script (cash after shooting, the parked car and its dashboard, a car with a driver, the
    police, the beach, the last case, the boat, death and restart, the city and the traffic). `game/tests/cart.txt` starts the built cartridge (after step 6).
 4. Speed: `game/test.sh game/tests/profile.txt`. The game shows its frame rate (`FPS`) and stores it at `$97`.
-   The value at this time is `$0D` to `$0F` (13 to 15) while the player walks or drives (`profile.txt` gives `$0D`;
-   the mean of its 300 frames is 14.0). It is higher (to 40) when
+   The value at this time is `$0A` to `$0E` (10 to 14) while the player walks or drives (`profile.txt` gives `$0A`;
+   the mean of its 300 frames is 12). It is higher (to 40) when
    the player stands or only turns, because `render` then casts only the rays that are necessary. Before the large
-   city with streets and long views the value was 17 to 18. Do not accept a change that makes it lower without a
+   city with streets and long views the value was 17 to 18; before the floor lines with a step of 2 screen lines
+   and the wall-only rays (see "Rays" and "The floor") it was 13 to 15: these two cost about 16 %. Do not accept a change that makes it lower without a
    reason.
 5. Automatic check: `game/check.sh` runs the function test and compares the values. Exit code 0 is a pass. The
    build pipeline runs the same check and stops the deployment if it fails. The last step of the script writes the
@@ -143,8 +144,8 @@ From there: change memory, give input, `run`, `screenshot`. `state load` returns
 
 The cartridge is 16K (`$8000-$BFFF`). `cart.asm` unpacks the program to RAM at `$0810` and jumps to it. `mkcart.py`
 prints the packed size and the free bytes, and stops the build if the packed program does not fit. At this time
-the program is 24,162 bytes and the packed program 13,512: **there are about 2,600 bytes left.** The code must
-end below `$3000` (sprite shapes; about 165 bytes are free: move data tables that are in the code part to the
+the program is 25,740 bytes and the packed program 14,560: **there are about 1,570 bytes left.** The code must
+end below `$3000` (sprite shapes; about 280 bytes are free: move data tables that are in the code part to the
 data part when more room is necessary) and the data below `$7000` (`BSS`, the variables);
 the source has an `.assert` for each limit.
 
@@ -177,11 +178,11 @@ Memory map:
 
 | Range | Content |
 |---|---|
-| `$0010-$00E7` | Zero page variables (listed with comments at the top of the source) |
+| `$0010-$00F0` | Zero page variables (listed with comments at the top of the source) |
 | `$0400`, `$D800` | Screen and colour RAM. Rows 0-19 are the 3D view (in a car rows 16-19 are the dashboard), rows 20-24 the status display |
 | `$0801-$2FFF` | BASIC line (`SYS 2064`), code from `$0810` |
 | `$3000-$37FF` | Sprite shapes (copied from `spritedata`) |
-| `$3800-$3FFF` | Character set: 0-63 wall and edge characters, 64-127 the font, 192-255 the font inverted |
+| `$3800-$3FFF` | Character set: 0-63 wall, floor and edge characters (40 in use; the view is in extended colour mode, thus it has these 64 only), 64-127 the font, 192-255 the font inverted |
 | `$4000-$6FFF` | Tables and data (`tables.inc`, `data.inc` with the music) |
 | `$7000-$75FF` | Variables without a start value (`BSS`): what is on the screen (`prev*`, `pf*`), the ray of each column (`c*`), the entities (`e*`). They are constants of the source, not labels: the test scripts use the numbers |
 | `$8000-$CDFF` | The map in RAM, 96 x 78 cells: cell (x, y) at `$8000 + y*256 + x`. A free cell has its floor type (0 road, 1 crossing, 2 pavement, 3 grass, 4 sand, 5 pier); a wall has `$80` + the wall type, thus `bmi` tests for a wall |
@@ -200,8 +201,13 @@ Rules that keep the game correct:
   correction for the column (`fishc`) is applied when the column is drawn (`colshade`). When the player only
   turns, `turnview` moves these results sideways and casts rays for the new columns only. When the player moves,
   each fourth column gets a ray. A column in the middle of two rays that hit the same wall over the same floor is
-  interpolated (`mid4`, `cok` = 0), else it gets a ray. An odd column is interpolated (`derive`), or is a copy of
-  the nearer neighbour (`cok` = 0). A column with `cok` = 0 gets its own ray in a later frame without movement.
+  interpolated (`mid4`, `cok` = 0), else it gets a ray. An odd column is interpolated (`derive`; its floor changes also, when the two
+  neighbours have the same floors). An odd column between two different walls is a copy of the neighbour with the
+  wall that the column had before, else of the nearer one (`cok` = 0). When one of the two walls is nearer than
+  9 cells (`NEARLOG`), such a column gets a wall-only ray in each second frame (`wonly`): the loop without
+  the floor, and the ray ends a short distance behind the near wall (`foff`, table `capoff`); then the column
+  has the wall of the other neighbour (`hf_w`). Thus the edge of a near building is correct to one column while
+  the player moves. A column with `cok` = 0 gets its own ray in a later frame without movement.
   The DDA has two loops: `stepx`/`stepy` look for changes of the floor; `stepx2`/`stepy2` do not, and are used
   after the third change or beyond `FLOORFAR`. A ray ends after `FAR` (32) cells at the
   skyline (`W_FAR`).
@@ -210,7 +216,15 @@ Rules that keep the game correct:
   building with a small square, a park with trees, or a square with a tower. Some parts of streets get a building,
   thus the grid is not regular; a part next to a free cell of a block stays, thus each free cell can be reached
   (`game/tests/city.py` checks it). The floor is drawn by `floor` from the list of changes that the ray found
-  (up to `FLOORFAR` cells, three changes for each column). Background colours: `$D021` sky, `$D022` road,
+  (up to `FLOORFAR` cells, three changes for each column).
+- **The floor.** The distance of a floor change has its own logarithm, twice as fine as that of the walls
+  (`logF`, `fishf`; 56 steps for each octave). `fytab` gives the screen line of the change: always an odd
+  line, thus a step is 2 lines. The cell with the change shows the two floors: the tables `fpbase` and `fpcol`
+  (index near floor + 8 * far floor) give the character and the ink, and the number of upper lines with the far
+  floor is added to the character (1-7 upper lines empty, 8-14 upper lines set, 26-32 and 33-39 the same for the
+  stripes of a crossing). `floor` has three cases: nothing changed; each change is in the same row as before
+  (only the character of each cell that moved is written, `eo_1`); else the floor of the column is drawn again
+  (`fl_new`). Background colours: `$D021` sky, `$D022` road,
   `$D023` pavement, `$D024` black.
 - **Traffic.** Cars drive on the right: the lane with x & 7 = 2 goes south, 3 north; y & 7 = 2 west, 3 east.
   `drive` chooses ahead, right or left at the centre of a cell. People stay on the pavement and the crossings
@@ -307,9 +321,10 @@ GitHub Pages: repository Settings > Pages > Source must be "GitHub Actions".
 
 ## 7. Ideas that are not done
 
-- More speed. A frame with movement costs about 63,000 cycles: one third for the rays (20 in a frame, each about
-  1,100 cycles), one third for the 40 columns (about 500 cycles each, also when nothing changes on the screen),
-  the rest for entities, sprites and sound. No undocumented opcode is in use: no hot loop was found where one
+- More speed. A frame with movement costs about 80,000 cycles: 22,000 for the rays (20 in a frame, each about
+  1,100 cycles), 4,000 for the results (`gotlog`), 10,000 for `colshade` and `shade`, 14,000 for the floor
+  (about 110 cells with a floor change are written in a frame), 6,000 for the walls, 6,000 for `r_move` and
+  `derive`, 8,000 for the entities, the rest for sprites, status and sound. No undocumented opcode is in use: no hot loop was found where one
   saves cycles.
 - The 6502 of a 1541 disk drive as a second processor.
 - A third music voice on the title; more tunes; more wall types (all 16 are in use: a type needs 4 bits in the
@@ -317,4 +332,8 @@ GitHub Pages: repository Settings > Pages > Source must be "GitHub Actions".
 - A sprite multiplexer (more than 8 sprites), and sprites that are cut at the corner of a wall.
 - Cars that do not drive through each other; traffic lights.
 - Police cars that find a way around buildings (now they go straight toward the player).
+- Smooth diagonal lines: a floor line or a roof line is one height for each column (8 dots), thus a steep line
+  has steps. Characters with a slope (24 codes are free) can make these lines smooth.
+- A wall-only ray for each column between two walls, in each frame (now: near walls, each second frame). All
+  such columns in each frame cost 10 % of the frame rate.
 - A cassette image (`.tap`): the tools do not write it.

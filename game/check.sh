@@ -30,6 +30,7 @@ check 16 '^00A0: 02'           "last case, then to the boat by car (joystick onl
 check 17 '^0059: 01'           "the player is in the car at the boat"
 check 18 '^005B: 00'           "the player dies"
 check 19 '^005B: 64'           "a new game has full health"
+check 20 '^0666: ([048C][1-9A-E]|[159D][A-F]|[26AE][0-7])' "a cell of the floor shows two floors"
 # the city that the game made, and the traffic (files written by the last step of the script)
 if city=$(python game/tests/city.py 2>&1); then echo "ok    $city"; else echo "FAIL  $city"; fail=1; fi
 if printf '%s\n' "$out" | grep -Eqi "^Argument |^Unknown |assembly failed|error:"; then

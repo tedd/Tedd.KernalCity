@@ -215,7 +215,7 @@ fn      = $c2              ; number of floor changes along the ray (3 at most)
 fty     = $c3              ; floor types along the ray, nearest first (4)
 fdl     = $c7              ; distances of the changes (3)
 fdh     = $ca
-nR      = $cd              ; screen rows of the changes (3), 0 = none
+nR      = $cd              ; screen lines (pixels) of the changes (3), 0 = none
 nTa     = $d0              ; the four floor types, packed: type 0 + 8 * type 1
 nTb     = $d1              ; type 2 + 8 * type 3
 vbot    = $d2              ; rows 0 .. vbot-1 are the view: 20, or 16 with the dashboard of a car
@@ -240,6 +240,13 @@ vn      = $e4              ; number of entries in vlist
 splitln = $e5              ; raster line where the status mode starts: below the view, or above the dashboard
 entt    = $e6              ; frames until the player sits in the car entcar
 entcar  = $e7
+fr      = $e8              ; row of the cell where the floor changes
+fup     = $e9              ; floor type above the change
+wonly   = $ed              ; 1: castcol finds the wall only, the floor of the column stays
+foff    = $ef              ; 256 - the number of cells where a ray ends
+efar    = $f0              ; wall-only ray: 0 the left neighbour has the far wall, 2 the right one
+dqc     = $ee              ; derive: 1 when the column is between two different walls
+fdif    = $ea              ; the changes that moved (3)
 
 * = $0801
         .byte $0b,$08,$0a,$00,$9e,$32,$30,$36,$34,$00,$00,$00     ; 10 SYS 2064
@@ -2174,37 +2181,98 @@ derive: lda ctype-1,x
         bcs dq1
         eor #$ff
         adc #1
-dq1:    cmp #7
+dq1:    cmp #14
         bcs dq_copy
-        clc                         ; the same wall: the distance between the two, the floor of the left one
+        cmp #7                      ; the same wall: the distance between the two. With a large step the
+        lda #0                      ; column gets its own ray when the view stands still
+        sta dqc
+        bcs dq1b
+        lda #1
+dq1b:   sta cok,x
+        clc
         lda craw-1,x
         adc craw+1,x
         ror
         sta craw,x
-        lda #1
-        sta cok,x
         txa
         tay
         dey
-        jmp tv_cp2
+        jsr tv_cp2
+        jmp dq_fl
 dq_copy:
-        lda #0                      ; not the same wall: a copy of the nearer one, for now
-        sta cok,x
+        lda #0                      ; not the same wall: a copy of a neighbour, for now. It is the neighbour
+        sta cok,x                   ; with the wall that the column had (thus an edge does not go back and
+        lda #1                      ; forth), else the nearer one
+        sta dqc
         txa
         tay
         dey
-        lda craw-1,x
+        lda ctype,x
+        cmp ctype-1,x
+        bne dq_r
+        lda ccl,x
+        cmp ccl-1,x
+        bne dq_r
+        lda ctype,x                 ; the left one has it. The right one also: the nearer one
+        cmp ctype+1,x
+        bne dq2
+        lda ccl,x
+        cmp ccl+1,x
+        bne dq2
+        beq dq_n
+dq_r:   lda ctype,x
+        cmp ctype+1,x
+        bne dq_n
+        lda ccl,x
+        cmp ccl+1,x
+        beq dq_r2
+dq_n:   lda craw-1,x
         cmp craw+1,x
         bcc dq2
-        iny
+dq_r2:  iny
         iny
 dq2:    lda craw,y
         sta craw,x
-        jmp tv_cp2
+        jsr tv_cp2
+        ; the same floors on the two sides: each change is in the middle of the two
+dq_fl:  lda cTa-1,x
+        cmp cTa+1,x
+        bne dq_x
+        lda cTb-1,x
+        cmp cTb+1,x
+        bne dq_x
+        lda cfl1-1,x
+        beq dq_x
+        ldy cfl1+1,x
+        beq dq_x
+        clc
+        adc cfl1+1,x
+        ror
+        sta cfl1,x
+        lda cfl2-1,x
+        beq dq_x
+        ldy cfl2+1,x
+        beq dq_x
+        clc
+        adc cfl2+1,x
+        ror
+        sta cfl2,x
+        lda cfl3-1,x
+        beq dq_x
+        ldy cfl3+1,x
+        beq dq_x
+        clc
+        adc cfl3+1,x
+        ror
+        sta cfl3,x
+dq_x:   rts
 
 r_move: lda #0
         sta rdirty
         sta noshade
+        sta wonly
+        lda #256-FAR
+        sta foff
         lda pxf
         sta lpxf
         lda pxc
@@ -2284,8 +2352,35 @@ r_p1n:  sec
         sta col
 r_p2:   ldx col
         jsr derive
-        jsr colshade
-        dec col
+        lda dqc
+        beq r_p2s
+        lda col                     ; between two walls, one of them near: in each second frame a short ray
+        lsr                         ; that finds the near wall or goes past it
+        eor fcount
+        lsr
+        bcs r_p2s
+        ldy #2
+        lda craw-1,x
+        cmp craw+1,x
+        bcc r_p2e
+        lda craw+1,x
+        ldy #0
+r_p2e:  cmp #NEARLOG
+        bcs r_p2s
+        sty efar
+        lsr
+        lsr
+        tay
+        lda capoff,y
+        sta foff
+        inc wonly
+        jsr castcol
+        dec wonly
+        lda #256-FAR
+        sta foff
+        bne r_p2n
+r_p2s:  jsr colshade
+r_p2n:  dec col
         dec col
         bpl r_p2
         rts
@@ -2341,19 +2436,22 @@ ydone:
         ; crossing is FAR cells away, and the ray ends there.
         clc
         lda sxh
-        adc #256-FAR
+        adc foff
         bcc bi1
         lda #$ff
         sta sxl
 bi1:    sta sxh
         clc
         lda syh
-        adc #256-FAR
+        adc foff
         bcc bi2
         lda #$ff
         sta syl
 bi2:    sta syh
-        cmp sxh
+        ldx wonly
+        beq bi2f
+        jmp bi3
+bi2f:   cmp sxh
         bcc stepy
         bne stepx
         lda syl
@@ -2397,7 +2495,7 @@ hitx:   and #$7f
         sta ccl,x
         sec
         lda sxh
-        sbc #256-FAR
+        sbc foff
         tay
         lda sxl
         jmp gotdist
@@ -2461,7 +2559,7 @@ hity:   and #$7f
         sta ccl,x
         sec
         lda syh
-        sbc #256-FAR
+        sbc foff
         tay
         lda syl
         jmp gotdist
@@ -2529,6 +2627,13 @@ fny2:   lda syl
         bcs stepx2
 hitx2:  jmp hitx
 hity2:  jmp hity
+bi3:    cmp sxh                     ; the wall only: the loop without the floor
+        bcc stepy2
+        bne bi3x
+        lda syl
+        cmp sxl
+        bcc stepy2
+bi3x:   jmp stepx2
 farx2:  lda #$ff
         sta sxl
         sta sxh
@@ -2541,7 +2646,9 @@ fary2:  lda #$ff
         cmp sxh
         bne stepx2
 
-hitfar: lda #W_FAR                  ; nothing nearer than FAR: the skyline
+hitfar: ldx wonly
+        bne hf_w
+        lda #W_FAR                  ; nothing nearer than FAR: the skyline
         sta wtype
         lda wcol0+W_FAR
         sta wcl
@@ -2566,7 +2673,27 @@ dnear:  tay
         jmp gotlog
 dfar:   lda logC,y
 gotlog: sta tmp2
-        ; the floor: the types after the last change are the last type
+        ldx wonly
+        beq gl_all
+        ldx col                     ; the wall only: the floor of the column stays, and cok stays 0
+        sta craw,x
+        lda wtype
+        sta ctype,x
+        jmp gl_x
+hf_w:   ldx col                     ; a wall-only ray went past the near wall: the wall of the other neighbour
+        clc
+        txa
+        adc efar
+        tay
+        dey
+        lda craw,y
+        sta craw,x
+        lda ctype,y
+        sta ctype,x
+        lda ccl,y
+        sta ccl,x
+        jmp gl_x
+gl_all: ; the floor: the types after the last change are the last type
         ldx fn
         lda fty,x
         cmp #F_CROSS                ; the last floor of the list goes on to the wall. A crossing never does:
@@ -2614,7 +2741,7 @@ gl_f1:  sec
         lsr
         ora hi5,y
         tay
-        lda logB,y
+        lda logF,y
         sta cfl1,x
         lda fn
         cmp #2
@@ -2632,7 +2759,7 @@ gl_f2:  lda fdh+1
         lsr
         ora hi5,y
         tay
-        lda logB,y
+        lda logF,y
         sta cfl2,x
         lda fn
         cmp #3
@@ -2649,7 +2776,7 @@ gl_f3:  lda fdh+2
         lsr
         ora hi5,y
         tay
-        lda logB,y
+        lda logF,y
         sta cfl3,x
 gl_x:   lda noshade
         beq colshade
@@ -2674,23 +2801,23 @@ cs1:    sta zlog,x
         sta nR+1
         beq cs4
 cs1a:   sec
-        sbc fishc,x
+        sbc fishf,x
         tay
-        lda frowtab,y
+        lda fytab,y
 cs2:    sta nR
         lda cfl2,x
         beq cs3
         sec
-        sbc fishc,x
+        sbc fishf,x
         tay
-        lda frowtab,y
+        lda fytab,y
 cs3:    sta nR+1
         lda cfl3,x
         beq cs4
         sec
-        sbc fishc,x
+        sbc fishf,x
         tay
-        lda frowtab,y
+        lda fytab,y
 cs4:    sta nR+2
         lda cTa,x
         sta nTa
@@ -2776,37 +2903,128 @@ floor:  lda rb
         clc
         adc #1
 fl1:    sta fs
-        lda nR
-        cmp pfR1,x
-        bne fl_new
-        lda nR+1
-        cmp pfR2,x
-        bne fl_new
-        lda nR+2
-        cmp pfR3,x
-        bne fl_new
         lda nTa
         cmp pfTa,x
-        bne fl_new
+        bne fl_nw
         lda nTb
         cmp pfTb,x
-        bne fl_new
+        bne fl_nw
+        lda nR
+        eor pfR1,x
+        sta fdif
+        lda nR+1
+        eor pfR2,x
+        sta fdif+1
+        ora fdif
+        sta tmp
+        lda nR+2
+        eor pfR3,x
+        sta fdif+2
+        ora tmp
+        and #$f8
+        bne fl_nw
+        ; each change is in the same row as before
         lda fs
         cmp pfFs,x
-        beq fl_same
+        beq fl_w
         bcs fl_less
         ldy pfFs,x                  ; the wall is shorter: only the rows that it leaves free are drawn
         sty r1
         sta pfFs,x
         jsr fl_edge
-        jmp fl_go
+        jsr fl_go
+        jmp fl_b
+fl_nw:  jmp fl_new
 fl_less:
         sta pfFs,x                  ; the wall is longer: it covers its part of the floor
-        jmp fl_edge
-fl_same:
-        lda fchg
-        bne fl_edge
-        rts
+        jsr fl_edge
+        jmp fl_b
+fl_w:   lda fchg
+        beq fl_b
+        jsr fl_edge
+fl_b:   lda fdif                    ; a change moved inside its row: only its cell is drawn
+        ora fdif+1
+        ora fdif+2
+        bne fl_m
+eo_r:   rts
+fl_m:   lda nR
+        sta pfR1,x
+        lda nR+1
+        sta pfR2,x
+        lda nR+2
+        sta pfR3,x
+        ; Each change is in the same row as before, thus the colour of its cell is right: only the character.
+        lda vbot
+        sta r1
+        ldy nR
+        beq eo_r
+        lda yrow,y
+        cmp fs
+        bcc eo_r
+        cmp r1
+        bcs eo_1
+        sta r1
+        lda fdif
+        beq eo_1
+        lda ylo,y
+        sta eo_a+1
+        lda yhi,y
+        sta eo_a+2
+        lda ypart,y
+        ldy nTa
+        clc
+        adc fpbase,y
+eo_a:   sta $ffff,x
+eo_1:   ldy nR+1
+        beq eo_x
+        lda yrow,y
+        cmp fs
+        bcc eo_x
+        cmp r1
+        bcs eo_2
+        sta r1
+        lda fdif+1
+        beq eo_2
+        lda ylo,y
+        sta eo_b+1
+        lda yhi,y
+        sta eo_b+2
+        lda nTa
+        lsr
+        lsr
+        lsr
+        sta tmp
+        lda nTb
+        and #7
+        asl
+        asl
+        asl
+        ora tmp
+        sta tmp
+        lda ypart,y
+        ldy tmp
+        clc
+        adc fpbase,y
+eo_b:   sta $ffff,x
+eo_2:   ldy nR+2
+        beq eo_x
+        lda yrow,y
+        cmp fs
+        bcc eo_x
+        cmp r1
+        bcs eo_x
+        lda fdif+2
+        beq eo_x
+        lda ylo,y
+        sta eo_c+1
+        lda yhi,y
+        sta eo_c+2
+        lda ypart,y
+        ldy nTb
+        clc
+        adc fpbase,y
+eo_c:   sta $ffff,x
+eo_x:   rts
 fl_new: lda fs
         sta pfFs,x
         lda nR
@@ -2820,8 +3038,10 @@ fl_new: lda fs
         lda nTb
         sta pfTb,x
         jsr fl_edge
-        lda vbot
+fl_all: lda vbot
         sta r1
+; Rows fs .. r1-1, from the bottom: part Y is the floor fty+Y from its change (line nR+Y) down. The cell with the
+; change has both floors: the upper lines are the farther floor. The wall colour wcl is lost.
 fl_go:  lda nTa
         and #7
         sta fty
@@ -2838,30 +3058,73 @@ fl_s:   sty tmp2
         cpy #3
         beq fl_last
         lda nR,y
+        beq fl_last                 ; no more changes: this floor goes on to the wall
+        tay
+        lda yrow,y
         cmp fs
-        bcs fl_s1
+        bcc fl_last                 ; the change is behind the wall
+        cmp r1
+        bcs fl_s2                   ; below the rows to draw, or in the cell of the change before
+        sta fr
+        tay
+        iny
+        cpy r1
+        bcs fl_c2
+        sty r0
+        jsr fl_fill
+fl_c2:  ldy tmp2                    ; the two floors of the cell, packed: near + 8 * far
+        beq fl_p0
+        dey
+        beq fl_p1
+        ldy nTb
+        bpl fl_p
+fl_p0:  ldy nTa
+        bpl fl_p
+fl_p1:  lda nTa
+        lsr
+        lsr
+        lsr
+        sta tmp
+        lda nTb
+        and #7
+        asl
+        asl
+        asl
+        ora tmp
+        tay
+fl_p:   sty tmp3
+        lda fpcol,y
+        sta wcl
+        ldy tmp2
+        lda nR,y
+        and #7                      ; the number of upper lines with the farther floor
+        ldy tmp3
+        clc
+        adc fpbase,y
+        ldy fr
+        jsr putcell
+        lda fr
+        sta r1
+fl_s2:  ldy tmp2
+        iny
+        bne fl_s
 fl_last:
         lda fs
-fl_s1:  cmp r1
-        bcs fl_s2                   ; no row in this part
+        cmp r1
+        bcs fl_x
         sta r0
+fl_fill:
         ldy tmp2
         lda fty,y
         tay
         sty tmp3
         lda fco,y
-        beq fl_s3
+        beq ff1
         jsr fillcol
         ldy tmp3
-fl_s3:  lda fch,y
-        jsr fillchar
-        lda r0
-        sta r1
-fl_s2:  ldy tmp2
-        iny
-        cpy #4
-        bne fl_s
-        rts
+ff1:    lda fch,y
+        jmp fillchar
+fl_x:   rts
 ; the last row of the wall: its upper part is wall, below is the floor
 fl_edge:
         lda pb
@@ -2872,13 +3135,6 @@ fl_edge:
         ldy rb
         jmp putcell
 fe_x:   rts
-
-; Floor types: the character, the colour (0: the character has the colour of a background register) and the
-; character code under the lower edge of a wall (0: none).
-;               road  crossing  pavement  grass   sand    pier
-fch:    .byte   64,   64+23,    128,      192+24, 128+25, 192+18
-fco:    .byte   0,    1,        0,        5,      7,      9
-febg:   .byte   64+7, 64+7,     128+7,    0,      0,      0
 
 ; rb, pb: the row and the part of the lower edge of the wall, inside the view.
 botrow: ldy ybot
@@ -4733,72 +4989,6 @@ hd_c1:  lda #<hud_car
         ldy comptab+1,x
         jmp print
 
-comptab: .word hud_c0, hud_c1, hud_c2, hud_c3
-
-hud1:   .byte 21, 1
-        .text "HEALTH              CASH $00000"
-        .byte 0
-hud2:   .byte 22, 1
-        .text "HEAT        CASES 0/8           FPS 00"
-        .byte 0
-hud4:   .byte 24, 1
-        .text "NEXT GOAL:"
-        .byte 0
-hud_c0: .byte 24, 12
-        .text "AHEAD                   "
-        .byte 0
-hud_c1: .byte 24, 12
-        .text "TO THE RIGHT            "
-        .byte 0
-hud_c2: .byte 24, 12
-        .text "BEHIND YOU              "
-        .byte 0
-hud_c3: .byte 24, 12
-        .text "TO THE LEFT             "
-        .byte 0
-hud_car: .byte 24, 12
-        .text "SPACE: TAKE THIS CAR    "
-        .byte 0
-hud_jack: .byte 24, 12
-        .text "SPACE: HIJACK THIS CAR  "
-        .byte 0
-msg_go: .byte 23, 1
-        .text "FIND THE EIGHT CASES."
-        .byte 0
-msg_beach: .byte 23, 1
-        .text "THE BEACH."
-        .byte 0
-msg_jack: .byte 23, 1
-        .text "YOU TOOK THE CAR. THE POLICE COME."
-        .byte 0
-msg_boat: .byte 23, 1
-        .text "ALL CASES! NOW ESCAPE WITH THE BOAT."
-        .byte 0
-msg_case: .byte 23, 1
-        .text "A CASE! $500"
-        .byte 0
-msg_med: .byte 23, 1
-        .text "FIRST AID."
-        .byte 0
-msg_kill: .byte 23, 1
-        .text "ENEMY DOWN. $100"
-        .byte 0
-msg_ped: .byte 23, 1
-        .text "THAT IS A CRIME. THE POLICE COME."
-        .byte 0
-msg_drive: .byte 23, 1
-        .text "YOU DRIVE. SPACE: GET OUT."
-        .byte 0
-msg_stop: .byte 23, 1
-        .text "STOP THE CAR FIRST."
-        .byte 0
-msg_dead: .byte 23, 1
-        .text "YOU ARE DEAD. PRESS FIRE.          "
-        .byte 0
-msg_won: .byte 23, 1
-        .text "YOU ESCAPED WITH THE CASH! FIRE.   "
-        .byte 0
-
 ; ============================================================================================== sound
 ; Voice 1 and 2 play the music. Voice 3 has the effects; without an effect it has the siren (heat) or the engine.
 sfx_gun:
@@ -5016,14 +5206,6 @@ snd_off:
         rts
 
 ; ============================================================================================== data
-; Building types 0..15: colour of the faces a ray hits while it moves in x / in y, character, height.
-; Type 12 is a tree or a palm, 13 the wall around the city, 14 the sea (W_SEA), 15 a beach hut.
-wcol0:  .byte 0, 15, 12, 10,  8, 13, 15,  7,  3, 12, 14, 10,  5, 14, 14, 8
-wcol1:  .byte 0, 12, 11,  2,  9,  5, 12,  8, 14, 11,  4,  2,  9, 11, 14, 9
-wchar:  .byte 0, 15, 16+128, 18+192, 16+192, 17+128, 19+128, 18+192, 17+192, 16+128, 19+192, 20+192, 21+192, 19, 22, 20+128
-; height: 28 * log2(2 * height in cells - 1). 65 is 3 cells, 89 is 5, 109 is 8, 118 is 10.
-hlog:   .byte 0, 65, 79, 65, 89, 98, 118, 65, 89, 109, 79, 65, 28, 86, 0, 0
-
         .assert * < SPRITES, "the code runs into the sprite shapes"
 
 * = $4000
@@ -5054,7 +5236,103 @@ chardata:
         .byte $f0,$f0,$f0,$f0,$f0,$f0,$f0,$f0               ; 23 a crossing: stripes
         .byte $ff,$f7,$ff,$bf,$ff,$fd,$ff,$ef               ; 24 grass
         .byte $ff,$ff,$fb,$ff,$ff,$df,$ff,$ff               ; 25 sand
-        .fill 512-26*8, 0
+        .byte $f0,0,0,0,0,0,0,0                             ; 26..32 the near edge of a crossing: n rows of stripes
+        .byte $f0,$f0,0,0,0,0,0,0
+        .byte $f0,$f0,$f0,0,0,0,0,0
+        .byte $f0,$f0,$f0,$f0,0,0,0,0
+        .byte $f0,$f0,$f0,$f0,$f0,0,0,0
+        .byte $f0,$f0,$f0,$f0,$f0,$f0,0,0
+        .byte $f0,$f0,$f0,$f0,$f0,$f0,$f0,0
+        .byte 0,$f0,$f0,$f0,$f0,$f0,$f0,$f0                 ; 33..39 its far edge: the upper n rows are road
+        .byte 0,0,$f0,$f0,$f0,$f0,$f0,$f0
+        .byte 0,0,0,$f0,$f0,$f0,$f0,$f0
+        .byte 0,0,0,0,$f0,$f0,$f0,$f0
+        .byte 0,0,0,0,0,$f0,$f0,$f0
+        .byte 0,0,0,0,0,0,$f0,$f0
+        .byte 0,0,0,0,0,0,0,$f0
+        .fill 512-40*8, 0
+
+; Building types 0..15: colour of the faces a ray hits while it moves in x / in y, character, height.
+; Type 12 is a tree or a palm, 13 the wall around the city, 14 the sea (W_SEA), 15 a beach hut.
+wcol0:  .byte 0, 15, 12, 10,  8, 13, 15,  7,  3, 12, 14, 10,  5, 14, 14, 8
+wcol1:  .byte 0, 12, 11,  2,  9,  5, 12,  8, 14, 11,  4,  2,  9, 11, 14, 9
+wchar:  .byte 0, 15, 16+128, 18+192, 16+192, 17+128, 19+128, 18+192, 17+192, 16+128, 19+192, 20+192, 21+192, 19, 22, 20+128
+; height: 28 * log2(2 * height in cells - 1). 65 is 3 cells, 89 is 5, 109 is 8, 118 is 10.
+hlog:   .byte 0, 65, 79, 65, 89, 98, 118, 65, 89, 109, 79, 65, 28, 86, 0, 0
+
+; The status display.
+comptab: .word hud_c0, hud_c1, hud_c2, hud_c3
+
+hud1:   .byte 21, 1
+        .text "HEALTH              CASH $00000"
+        .byte 0
+hud2:   .byte 22, 1
+        .text "HEAT        CASES 0/8           FPS 00"
+        .byte 0
+hud4:   .byte 24, 1
+        .text "NEXT GOAL:"
+        .byte 0
+hud_c0: .byte 24, 12
+        .text "AHEAD                   "
+        .byte 0
+hud_c1: .byte 24, 12
+        .text "TO THE RIGHT            "
+        .byte 0
+hud_c2: .byte 24, 12
+        .text "BEHIND YOU              "
+        .byte 0
+hud_c3: .byte 24, 12
+        .text "TO THE LEFT             "
+        .byte 0
+hud_car: .byte 24, 12
+        .text "SPACE: TAKE THIS CAR    "
+        .byte 0
+hud_jack: .byte 24, 12
+        .text "SPACE: HIJACK THIS CAR  "
+        .byte 0
+msg_go: .byte 23, 1
+        .text "FIND THE EIGHT CASES."
+        .byte 0
+msg_beach: .byte 23, 1
+        .text "THE BEACH."
+        .byte 0
+msg_jack: .byte 23, 1
+        .text "YOU TOOK THE CAR. THE POLICE COME."
+        .byte 0
+msg_boat: .byte 23, 1
+        .text "ALL CASES! NOW ESCAPE WITH THE BOAT."
+        .byte 0
+msg_case: .byte 23, 1
+        .text "A CASE! $500"
+        .byte 0
+msg_med: .byte 23, 1
+        .text "FIRST AID."
+        .byte 0
+msg_kill: .byte 23, 1
+        .text "ENEMY DOWN. $100"
+        .byte 0
+msg_ped: .byte 23, 1
+        .text "THAT IS A CRIME. THE POLICE COME."
+        .byte 0
+msg_drive: .byte 23, 1
+        .text "YOU DRIVE. SPACE: GET OUT."
+        .byte 0
+msg_stop: .byte 23, 1
+        .text "STOP THE CAR FIRST."
+        .byte 0
+msg_dead: .byte 23, 1
+        .text "YOU ARE DEAD. PRESS FIRE.          "
+        .byte 0
+msg_won: .byte 23, 1
+        .text "YOU ESCAPED WITH THE CASH! FIRE.   "
+        .byte 0
+
+; Floor types: the character, the colour (0: the character has the colour of a background register), the
+; character code under the lower edge of a wall (0: none). A cell with two floors: tables fpbase and fpcol.
+;               road  crossing  pavement  grass   sand    pier
+fch:    .byte   64,   64+23,    128,      192+24, 128+25, 192+18
+fco:    .byte   0,    1,        0,        5,      7,      9
+febg:   .byte   64+7, 64+7,     128+7,    0,      0,      0
 
         .include "data.inc"
         .include "tables.inc"

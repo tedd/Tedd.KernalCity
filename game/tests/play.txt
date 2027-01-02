@@ -1,5 +1,5 @@
 # Function test: shooting, the car (entry, dashboard), a car with a driver, the police, the beach, the cases and
-# the boat (win), death and restart, the city and the traffic. game/check.sh runs this script and compares the
+# the boat (win), death and restart, the floor, the city and the traffic. game/check.sh runs this script and compares the
 # memory dumps, in their order, with the expected values. Run from the repository root:
 #   game/test.sh game/tests/play.txt
 # Zero-page names (hp = $5b, heat = $5c, cashb = $a1, incar = $59, spd = $5a, cases = $5d, state = $a0,
@@ -192,6 +192,9 @@ screenshot {}
 # (run by game/check.sh) checks that each free cell can be reached from the start, and that the cars with a
 # driver (entities 13-15) are on the road.
 state {"action":"load","name":"start"}
+# --- 12. the floor: at the start, the cell in column 14 of row 15 has the line between the road and the
+# pavement. Expected: a character with two floors (codes 1-14 or 26-39, with the bits of a background colour).
+mem_read {"address":"$0666","length":1}
 run {"frames":750}
 mem_save {"path":"game/tests/out/map.bin","address":"$8000","length":19968,"space":"ram"}
 mem_save {"path":"game/tests/out/ent.bin","address":"$73c4","length":288,"space":"ram"}
